@@ -147,6 +147,18 @@ p.field-note {
   accent-color: #000;
 }
 
+/* Credit line, styled like the original's info-credit (with darker gray for contrast). */
+.credit {
+  margin-top: auto;   /* sits at the bottom when the sidebar is taller than its content */
+  font-family: "DM Mono", monospace;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #666;
+}
+.credit p { margin: 0; }
+.credit a { color: inherit; text-underline-offset: 2px; }
+.credit a:hover { color: #000; }
+
 /* ── Buttons ─────────────────────────────────────────────── */
 
 .btn {
