@@ -25,6 +25,7 @@ const DEFAULT_STATE = {
   ],
   picks: 54,
   zoom: 8,
+  showCounts: false,
 };
 
 let state = load();
@@ -65,6 +66,7 @@ function normalize(data) {
     weft: stripes(data.weft),
     picks: clampInt(data.picks, 2, 1000, d.picks),
     zoom: clampInt(data.zoom, 3, 30, d.zoom),
+    showCounts: typeof data.showCounts === 'boolean' ? data.showCounts : d.showCounts,
   };
 }
 
@@ -80,6 +82,8 @@ function update(...focusKeys) {
   const activeKey = active?.dataset?.key;
   save();
   renderAll();
+// Canvas text can't use DM Sans until it has loaded; redraw once it has.
+document.fonts?.ready.then(() => renderCloth());
   if (focusKeys.length) focusByKey(...focusKeys);
   else if (activeKey && !active.isConnected) focusByKey(activeKey);
 }
@@ -141,20 +145,22 @@ function expand(stripes, repeats = 1) {
   return out;
 }
 
-// Thread indexes where a new stripe begins (excluding 0), for drawing gaps in the color bars.
-function stripeBreaks(stripes, repeats, limit) {
-  const breaks = new Set();
-  const lengths = stripes.filter((s) => colorById(s.colorId)).map((s) => s.count);
-  if (!lengths.length) return breaks;
-  let i = 0;
-  for (let r = 0; i < limit; r++) {
-    if (repeats && r >= repeats) break;
-    for (const n of lengths) {
-      if (i > 0 && i < limit) breaks.add(i);
-      i += n;
+// The stripes as drawn: [{ start, count }] in thread order, repeating the
+// sequence `repeats` times (or, if repeats is 0, until `limit` threads).
+// The last segment is cut short if it runs past `limit`.
+function stripeSegments(stripes, repeats, limit) {
+  const counts = stripes.filter((s) => colorById(s.colorId)).map((s) => s.count);
+  const segments = [];
+  if (!counts.length) return segments;
+  let start = 0;
+  for (let r = 0; start < limit && (!repeats || r < repeats); r++) {
+    for (const count of counts) {
+      if (start >= limit) break;
+      segments.push({ start, count, shown: Math.min(count, limit - start) });
+      start += count;
     }
   }
-  return breaks;
+  return segments;
 }
 
 // ---------- palette ----------
@@ -386,6 +392,12 @@ $('#zoom').addEventListener('input', (e) => {
   renderCloth();
 });
 
+$('#show-counts').addEventListener('change', (e) => {
+  state.showCounts = e.target.checked;
+  save();
+  renderCloth();
+});
+
 // A bare "8" means nothing when read aloud; say what the number is.
 function setZoomText() {
   $('#zoom').setAttribute('aria-valuetext', `${state.zoom} pixels per thread`);
@@ -444,12 +456,20 @@ const MAX_CANVAS_AREA = 16777216;
 const BAR = 16;   // thickness of the warp / weft color bars
 const GAP = 24;   // space between the bars and the cloth
 
+// Thread-count labels: two staggered rows above the warp bar and two columns
+// right of the weft bar, so narrow neighbouring stripes don't overlap.
+const LABEL_FONT = '600 11px "DM Sans", Helvetica, Arial, sans-serif';
+const LABEL_ROW = 14;                     // height of one row of warp labels
+const LABEL_TOP = LABEL_ROW * 2 + 4;      // space above the warp bar
+const LABEL_COL = 28;                     // width of one column of weft labels
+const LABEL_RIGHT = 6 + LABEL_COL * 2;    // space right of the weft bar
+
 // Pick the largest thread size (up to the zoom setting) and pixel density that
 // fit within the limits. Returns null if even 1px threads won't fit.
-function fitCanvas(ends, picks, zoom, dpr) {
+function fitCanvas(ends, picks, zoom, dpr, extraW = 0, extraH = 0) {
   const fits = (cell, scale) => {
-    const w = (ends * cell + GAP + BAR) * scale;
-    const h = (picks * cell + GAP + BAR) * scale;
+    const w = (ends * cell + GAP + BAR + extraW) * scale;
+    const h = (picks * cell + GAP + BAR + extraH) * scale;
     return w <= MAX_CANVAS_SIDE && h <= MAX_CANVAS_SIDE && w * h <= MAX_CANVAS_AREA;
   };
   // Prefer giving up retina sharpness before shrinking the threads.
@@ -475,6 +495,46 @@ function showClothMessage(text) {
   setStatus($('#empty'), text);
 }
 
+// Write each stripe's thread count next to the color bars. Labels go in the
+// first of two rows (warp) or columns (weft) where they don't overlap the
+// previous label. If neither has room the label is skipped, since overlapping
+// numbers can't be read anyway. Returns how many were skipped.
+function drawCountLabels(ctx, warpSegments, weftSegments, { cell, labelTop, barX, clothTop, picks }) {
+  ctx.save();
+  ctx.font = LABEL_FONT;
+  ctx.fillStyle = '#000';
+  ctx.textBaseline = 'middle';
+  let skipped = 0;
+
+  ctx.textAlign = 'center';
+  const rowY = [labelTop - 4 - LABEL_ROW / 2, labelTop - 4 - LABEL_ROW * 1.5];
+  const rowRight = [-Infinity, -Infinity];
+  for (const seg of warpSegments) {
+    const text = String(seg.count);
+    const half = ctx.measureText(text).width / 2;
+    const cx = (seg.start + seg.shown / 2) * cell;
+    const row = rowRight.findIndex((right) => cx - half >= right + 3);
+    if (row === -1) { skipped++; continue; }
+    ctx.fillText(text, cx, rowY[row]);
+    rowRight[row] = cx + half;
+  }
+
+  ctx.textAlign = 'left';
+  const colX = [barX, barX + LABEL_COL];
+  const colTop = [Infinity, Infinity];   // labels are placed bottom (pick 1) to top
+  const half = 6;
+  for (const seg of weftSegments) {
+    const text = String(seg.count);
+    const cy = clothTop + (picks - seg.start - seg.shown / 2) * cell;
+    const col = colTop.findIndex((top) => cy + half <= top - 2);
+    if (col === -1) { skipped++; continue; }
+    ctx.fillText(text, colX[col], cy);
+    colTop[col] = cy - half;
+  }
+  ctx.restore();
+  return skipped;
+}
+
 function renderCloth() {
   const canvas = $('#cloth');
   const warp = expand(state.warp, state.warpRepeats);
@@ -486,15 +546,15 @@ function renderCloth() {
     return;
   }
 
-  const fit = fitCanvas(warp.length, state.picks, state.zoom, window.devicePixelRatio || 1);
+  const labelTop = state.showCounts ? LABEL_TOP : 0;
+  const labelRight = state.showCounts ? LABEL_RIGHT : 0;
+  const fit = fitCanvas(warp.length, state.picks, state.zoom, window.devicePixelRatio || 1, labelRight, labelTop);
   if (!fit) {
     showClothMessage(`This design is too large to preview (${warp.length} warp ends × ${state.picks} picks). Try fewer repeats, threads or picks.`);
     return;
   }
   canvas.hidden = false;
   setStatus($('#empty'), '');
-  setStatus($('#fit-note'), fit.cell === state.zoom ? ''
-    : 'Zoomed out to fit: at this size the warp is too wide to draw at your zoom setting.');
   canvas.setAttribute('aria-label', `Woven cloth preview, ${warp.length} warp ends by ${state.picks} picks`);
 
   const weft = [];
@@ -506,8 +566,8 @@ function renderCloth() {
   const clothH = weft.length * cell;
   const bar = BAR;
   const gap = GAP;
-  const w = clothW + gap + bar;
-  const h = bar + gap + clothH;
+  const w = clothW + gap + bar + labelRight;
+  const h = labelTop + bar + gap + clothH;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   canvas.style.width = w + 'px';
@@ -517,28 +577,40 @@ function renderCloth() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
-  // Warp color bar across the top, with a thin gap between stripes.
-  const warpBreaks = stripeBreaks(state.warp, state.warpRepeats, warp.length);
+  const warpSegments = stripeSegments(state.warp, state.warpRepeats, warp.length);
+  const weftSegments = stripeSegments(weftStripes, 0, weft.length);
   const breakGap = Math.min(2, cell / 3);
+  const clothTop = labelTop + bar + gap;
+
+  // Warp color bar across the top, with a thin gap between stripes.
+  const warpBreaks = new Set(warpSegments.map((s) => s.start).filter((i) => i > 0));
   for (let e = 0; e < warp.length; e++) {
     ctx.fillStyle = warp[e];
     const x = e * cell;
     const inset = warpBreaks.has(e) ? breakGap : 0;
-    ctx.fillRect(x + inset, 0, cell - inset, bar);
+    ctx.fillRect(x + inset, labelTop, cell - inset, bar);
   }
 
   // Weft color bar down the right side (pick 1 at the bottom).
-  const weftBreaks = stripeBreaks(weftStripes, 0, weft.length);
+  const weftBreaks = new Set(weftSegments.map((s) => s.start).filter((i) => i > 0));
   const barX = clothW + gap;
   for (let p = 0; p < weft.length; p++) {
     ctx.fillStyle = weft[p];
-    const y = bar + gap + (weft.length - 1 - p) * cell;
+    const y = clothTop + (weft.length - 1 - p) * cell;
     const inset = weftBreaks.has(p) ? breakGap : 0;
     ctx.fillRect(barX, y, bar, cell - inset);
   }
 
+  const skipped = state.showCounts ? drawCountLabels(ctx, warpSegments, weftSegments, {
+    cell, labelTop, barX: barX + bar + 6, clothTop, picks: weft.length,
+  }) : 0;
+  const notes = [];
+  if (fit.cell !== state.zoom) notes.push('Zoomed out to fit: at this size the warp is too wide to draw at your zoom setting.');
+  if (skipped) notes.push(`${skipped} thread ${skipped === 1 ? 'count is' : 'counts are'} hidden because the stripes are too narrow. Zoom in to see them.`);
+  setStatus($('#fit-note'), notes.join(' '));
+
   // Shift the origin so the cloth drawing below starts under the warp bar.
-  ctx.translate(0, bar + gap);
+  ctx.translate(0, clothTop);
 
   const tileSize = Math.max(2, Math.round(cell * dpr));
   const vTile = shadeTile(tileSize, true);
@@ -624,6 +696,7 @@ function renderAll() {
   $('#weft-editor').hidden = state.weftSame;
   $('#picks').value = state.picks;
   $('#zoom').value = state.zoom;
+  $('#show-counts').checked = state.showCounts;
   setZoomText();
   renderPalette();
   renderStripes();
@@ -632,3 +705,5 @@ function renderAll() {
 }
 
 renderAll();
+// Canvas text can't use DM Sans until it has loaded; redraw once it has.
+document.fonts?.ready.then(() => renderCloth());

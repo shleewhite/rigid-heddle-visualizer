@@ -70,14 +70,19 @@
     </aside>
 
     <main class="canvas-area">
-      <div class="canvas-scroll">
+      <label class="pill counts-pill">
+        <input type="checkbox" id="show-counts" role="switch">
+        Show thread counts
+      </label>
+      <!-- Focusable so keyboard users can scroll a cloth that's bigger than the area. -->
+      <div class="canvas-scroll" tabindex="0" role="region" aria-label="Cloth preview">
         <div class="canvas-inner">
           <p id="fit-note" class="fit-note" role="status"></p>
           <canvas id="cloth" role="img" aria-label="Woven cloth preview"></canvas>
           <p id="empty" class="empty" role="status"></p>
         </div>
       </div>
-      <div class="zoom-pill">
+      <div class="pill zoom-pill">
         <label for="zoom">Zoom</label>
         <input type="range" id="zoom" min="3" max="30" value="8">
       </div>

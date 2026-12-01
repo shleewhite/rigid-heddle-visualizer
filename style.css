@@ -176,10 +176,6 @@ p.field-note {
   outline: 2px solid #000;
   outline-offset: 2px;
 }
-.zoom-pill :focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 3px;
-}
 
 .icon {
   background: none;
@@ -282,18 +278,19 @@ p.field-note {
   overflow: auto;
   display: flex;
 }
+.canvas-scroll:focus-visible {
+  outline: 2px solid #000;
+  outline-offset: -4px;
+}
 
 .canvas-inner {
   margin: auto;   /* centers, but still scrolls when larger than the area */
-  padding: 40px 40px 96px;   /* bottom room so the zoom pill never covers the cloth */
+  padding: 80px 40px 96px;   /* room so the floating pills never cover the cloth */
 }
 
-/* Floating zoom control, styled like the original's "Flip cloth" pill. */
-.zoom-pill {
+/* Floating controls, styled like the original's "Flip cloth" pill. */
+.pill {
   position: absolute;
-  bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%);
   z-index: 10;
   display: flex;
   align-items: center;
@@ -307,9 +304,58 @@ p.field-note {
   white-space: nowrap;
 }
 
+.zoom-pill {
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 .zoom-pill input[type="range"] {
   width: 160px;
   accent-color: #fff;
+}
+
+.counts-pill {
+  top: 20px;
+  right: 20px;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Native checkbox restyled as a switch (role="switch" for screen readers). */
+.counts-pill input {
+  appearance: none;
+  margin: 0;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  background: #000;
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.counts-pill input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+.counts-pill input:checked { background: #fff; }
+.counts-pill input:checked::after { background: #000; transform: translateX(14px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .counts-pill input::after { transition: none; }
+}
+
+.pill :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
 }
 
 canvas { display: block; }
@@ -336,5 +382,5 @@ canvas { display: block; }
   }
   .app-title { font-size: 32px; }
   .canvas-area { height: 70vh; }
-  .canvas-inner { padding: 16px 16px 80px; }
+  .canvas-inner { padding: 72px 16px 80px; }
 }
