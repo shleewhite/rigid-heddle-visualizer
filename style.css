@@ -301,7 +301,13 @@ p.field-note {
 
 canvas { display: block; }
 
-.empty { color: #666; }
+.empty { color: #666; max-width: 32em; }
+
+.fit-note {
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: #555;
+}
 
 /* ── Mobile ──────────────────────────────────────────────── */
 

@@ -351,30 +351,70 @@ function shadeTile(size, vertical) {
   return c;
 }
 
+// Browsers refuse to draw on canvases past a certain size and just show nothing.
+// Stay under the strictest common limits (iOS Safari: ~16.7M pixels in total).
+const MAX_CANVAS_SIDE = 16384;
+const MAX_CANVAS_AREA = 16777216;
+const BAR = 16;   // thickness of the warp / weft color bars
+const GAP = 24;   // space between the bars and the cloth
+
+// Pick the largest thread size (up to the zoom setting) and pixel density that
+// fit within the limits. Returns null if even 1px threads won't fit.
+function fitCanvas(ends, picks, zoom, dpr) {
+  const fits = (cell, scale) => {
+    const w = (ends * cell + GAP + BAR) * scale;
+    const h = (picks * cell + GAP + BAR) * scale;
+    return w <= MAX_CANVAS_SIDE && h <= MAX_CANVAS_SIDE && w * h <= MAX_CANVAS_AREA;
+  };
+  // Prefer giving up retina sharpness before shrinking the threads.
+  for (const scale of dpr > 1 ? [dpr, 1] : [1]) {
+    if (fits(zoom, scale)) return { cell: zoom, scale };
+  }
+  for (let cell = zoom - 1; cell >= 1; cell--) {
+    if (fits(cell, 1)) return { cell, scale: 1 };
+  }
+  return null;
+}
+
+function showClothMessage(text) {
+  $('#cloth').hidden = true;
+  $('#fit-note').hidden = true;
+  const empty = $('#empty');
+  empty.textContent = text;
+  empty.hidden = false;
+}
+
 function renderCloth() {
   const canvas = $('#cloth');
-  const empty = $('#empty');
   const warp = expand(state.warp, state.warpRepeats);
   const weftStripes = state.weftSame ? state.warp : state.weft;
   const weftOne = expand(weftStripes);
 
   if (!warp.length || !weftOne.length) {
-    canvas.hidden = true;
-    empty.hidden = false;
+    showClothMessage('Add at least one warp stripe and one weft stripe to see a preview.');
+    return;
+  }
+
+  const fit = fitCanvas(warp.length, state.picks, state.zoom, window.devicePixelRatio || 1);
+  if (!fit) {
+    showClothMessage(`This design is too large to preview (${warp.length} warp ends × ${state.picks} picks). Try fewer repeats, threads or picks.`);
     return;
   }
   canvas.hidden = false;
-  empty.hidden = true;
+  $('#empty').hidden = true;
+  const note = $('#fit-note');
+  note.hidden = fit.cell === state.zoom;
+  note.textContent = `Zoomed out to fit: at this size the warp is too wide to draw at your zoom setting.`;
 
   const weft = [];
   for (let i = 0; i < state.picks; i++) weft.push(weftOne[i % weftOne.length]);
 
-  const cell = state.zoom;
-  const dpr = window.devicePixelRatio || 1;
+  const cell = fit.cell;
+  const dpr = fit.scale;
   const clothW = warp.length * cell;
   const clothH = weft.length * cell;
-  const bar = 16;   // thickness of the warp / weft color bars
-  const gap = 24;   // space between the bars and the cloth
+  const bar = BAR;
+  const gap = GAP;
   const w = clothW + gap + bar;
   const h = bar + gap + clothH;
   canvas.width = Math.round(w * dpr);
