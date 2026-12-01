@@ -11,7 +11,7 @@
 </head>
 <body>
   <div class="app">
-    <aside class="sidebar">
+    <aside class="sidebar" aria-label="Pattern controls">
       <header class="sidebar-header">
         <h1 class="app-title">Rigid Heddle Visualizer</h1>
       </header>
@@ -20,7 +20,7 @@
         <summary class="panel-title">Colors</summary>
         <div class="panel-content">
           <ul id="palette" class="palette"></ul>
-          <button type="button" id="add-color" class="btn btn-secondary">Add color</button>
+          <button type="button" id="add-color" class="btn btn-secondary" data-key="add-color">Add color</button>
         </div>
       </details>
 
@@ -29,7 +29,7 @@
         <div class="panel-content">
           <p class="field-note">Stripes in order, left to right. Threads alternate slot, hole, slot, hole…</p>
           <ol id="warp-stripes" class="stripes"></ol>
-          <button type="button" id="add-warp" class="btn btn-secondary">Add stripe</button>
+          <button type="button" id="add-warp" class="btn btn-secondary" data-key="add-warp">Add warp stripe</button>
           <div class="inline-field">
             <label for="warp-repeats">Repeats</label>
             <input type="range" id="warp-repeats" min="1" max="20" value="3">
@@ -48,7 +48,7 @@
           </div>
           <div id="weft-editor" class="panel-content flush">
             <ol id="weft-stripes" class="stripes"></ol>
-            <button type="button" id="add-weft" class="btn btn-secondary">Add stripe</button>
+            <button type="button" id="add-weft" class="btn btn-secondary" data-key="add-weft">Add weft stripe</button>
           </div>
           <div class="field-row">
             <label for="picks">Picks to show</label>
@@ -72,9 +72,9 @@
     <main class="canvas-area">
       <div class="canvas-scroll">
         <div class="canvas-inner">
-          <p id="fit-note" class="fit-note" hidden></p>
-          <canvas id="cloth" aria-label="Preview of the woven cloth"></canvas>
-          <p id="empty" class="empty" hidden>Add at least one warp stripe and one weft stripe to see a preview.</p>
+          <p id="fit-note" class="fit-note" role="status"></p>
+          <canvas id="cloth" role="img" aria-label="Woven cloth preview"></canvas>
+          <p id="empty" class="empty" role="status"></p>
         </div>
       </div>
       <div class="zoom-pill">
@@ -84,22 +84,23 @@
     </main>
   </div>
 
+  <!-- Accessible names (aria-label / title) are filled in by app.js so each one is unique, e.g. "Delete color 2". -->
   <template id="color-row">
     <li class="color-row">
-      <input type="color" class="color-chip" aria-label="Color">
-      <input type="text" class="color-name" aria-label="Color name" maxlength="30">
-      <button type="button" class="icon remove" aria-label="Remove color" title="Remove color">×</button>
+      <input type="color" class="color-chip">
+      <input type="text" class="color-name" maxlength="30">
+      <button type="button" class="icon remove">×</button>
     </li>
   </template>
 
   <template id="stripe-row">
     <li class="stripe-row">
-      <div class="swatches" role="radiogroup" aria-label="Stripe color"></div>
-      <input type="number" class="count" min="1" max="500" aria-label="Number of threads">
+      <div class="swatches" role="radiogroup"></div>
+      <input type="number" class="count" min="1" max="500">
       <div class="row-actions">
-        <button type="button" class="icon up" aria-label="Move up" title="Move up">↑</button>
-        <button type="button" class="icon down" aria-label="Move down" title="Move down">↓</button>
-        <button type="button" class="icon remove" aria-label="Remove stripe" title="Remove stripe">×</button>
+        <button type="button" class="icon up">↑</button>
+        <button type="button" class="icon down">↓</button>
+        <button type="button" class="icon remove">×</button>
       </div>
     </li>
   </template>

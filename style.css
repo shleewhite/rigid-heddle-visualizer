@@ -119,7 +119,7 @@ h2.panel-title {
 }
 
 p.field-note {
-  color: #999;
+  color: #666;   /* 5.7:1 on white (the original's #999 is 2.8:1) */
   font-size: 14px;
   margin: 0;
 }
@@ -128,7 +128,7 @@ p.field-note {
 .sidebar input[type="number"] {
   padding: 8px 10px;
   border-radius: 6px;
-  border: 1px solid #999;
+  border: 1px solid #767676;   /* ≥3:1 against white and the gray stripe rows */
   font-size: 16px;
   background: #fff;
 }
@@ -171,6 +171,16 @@ p.field-note {
 
 .btn:hover { opacity: 0.8; }
 
+/* One consistent, high-contrast focus ring. */
+.sidebar :focus-visible {
+  outline: 2px solid #000;
+  outline-offset: 2px;
+}
+.zoom-pill :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
 .icon {
   background: none;
   border: none;
@@ -199,7 +209,7 @@ p.field-note {
   flex-shrink: 0;
   padding: 0;
   border-radius: 8px;
-  border: 1px solid rgba(0,0,0,0.3);
+  border: 1px solid #767676;
   background: none;
   cursor: pointer;
   overflow: hidden;
@@ -207,7 +217,6 @@ p.field-note {
 .color-chip::-webkit-color-swatch-wrapper { padding: 0; }
 .color-chip::-webkit-color-swatch { border: none; border-radius: 7px; }
 .color-chip::-moz-color-swatch { border: none; border-radius: 7px; }
-.color-chip:focus-visible { outline: 2px solid rgba(0,0,0,0.3); outline-offset: 2px; }
 
 /* ── Stripe lists ────────────────────────────────────────── */
 
@@ -241,7 +250,7 @@ p.field-note {
   height: 24px;
   padding: 0;
   border-radius: 6px;
-  border: 1px solid rgba(0,0,0,0.3);
+  border: 1px solid #767676;
   cursor: pointer;
 }
 .swatch[aria-checked="true"] {
@@ -305,13 +314,15 @@ p.field-note {
 
 canvas { display: block; }
 
-.empty { color: #666; max-width: 32em; }
+/* Status messages stay in the DOM (as live regions) and collapse when empty. */
+.empty { color: #333; max-width: 32em; margin: 0; }
 
 .fit-note {
   margin: 0 0 16px;
   font-size: 14px;
-  color: #555;
+  color: #333;
 }
+.fit-note:empty { margin: 0; }
 
 /* ── Mobile ──────────────────────────────────────────────── */
 

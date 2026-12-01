@@ -72,9 +72,27 @@ function save() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
 }
 
-function update() {
+// Save and re-render everything. Rebuilding the lists destroys the focused
+// element, so afterwards focus goes to `focusKeys` (the first one that exists
+// and is enabled), or else back to the control with the same data-key.
+function update(...focusKeys) {
+  const active = document.activeElement;
+  const activeKey = active?.dataset?.key;
   save();
   renderAll();
+  if (focusKeys.length) focusByKey(...focusKeys);
+  else if (activeKey && !active.isConnected) focusByKey(activeKey);
+}
+
+function focusByKey(...keys) {
+  for (const key of keys) {
+    const el = key && document.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (el && !el.disabled && el.offsetParent !== null) {
+      el.focus();
+      return el;
+    }
+  }
+  return null;
 }
 
 // ---------- helpers ----------
@@ -87,6 +105,21 @@ function newId() {
 
 function colorById(id) {
   return state.colors.find((c) => c.id === id);
+}
+
+// A color's name for labels: its own name, or "Color 2" if it has none. If two
+// colors share a name, add the number so screen reader names stay unique.
+function colorLabel(color) {
+  const n = state.colors.indexOf(color) + 1;
+  const name = color.name.trim();
+  if (!name) return `Color ${n}`;
+  const shared = state.colors.filter((c) => c.name.trim().toLowerCase() === name.toLowerCase()).length > 1;
+  return shared ? `${name} (color ${n})` : name;
+}
+
+function setName(el, name) {
+  el.setAttribute('aria-label', name);
+  el.title = name;
 }
 
 function clampInt(value, min, max, fallback) {
@@ -131,7 +164,8 @@ function renderPalette() {
   const tpl = $('#color-row');
   list.replaceChildren();
 
-  state.colors.forEach((color) => {
+  state.colors.forEach((color, i) => {
+    const n = i + 1;
     const row = tpl.content.firstElementChild.cloneNode(true);
     const hex = row.querySelector('.color-chip');
     const name = row.querySelector('.color-name');
@@ -139,6 +173,12 @@ function renderPalette() {
 
     hex.value = color.hex;
     name.value = color.name;
+    setName(hex, `Color ${n}`);
+    name.setAttribute('aria-label', `Color ${n} name`);
+    setName(remove, `Delete color ${n}`);
+    hex.dataset.key = `color-${color.id}-chip`;
+    name.dataset.key = `color-${color.id}-name`;
+    remove.dataset.key = `color-${color.id}-delete`;
 
     hex.addEventListener('input', () => {
       color.hex = hex.value;
@@ -155,11 +195,15 @@ function renderPalette() {
     remove.disabled = state.colors.length <= 1;
     remove.addEventListener('click', () => {
       const inUse = [...state.warp, ...state.weft].some((s) => s.colorId === color.id);
-      if (inUse && !confirm(`"${color.name || 'This color'}" is used in your warp or weft. Remove it and those stripes?`)) return;
+      if (inUse && !confirm(`"${colorLabel(color)}" is used in your warp or weft. Remove it and those stripes?`)) return;
+      // Focus goes to the delete button that takes this one's place (or the
+      // one above, if this was last). If that's disabled because only one
+      // color is left, fall back to that color's name.
+      const neighbor = state.colors[i + 1] || state.colors[i - 1];
       state.colors = state.colors.filter((c) => c.id !== color.id);
       state.warp = state.warp.filter((s) => s.colorId !== color.id);
       state.weft = state.weft.filter((s) => s.colorId !== color.id);
-      update();
+      update(`color-${neighbor.id}-delete`, `color-${neighbor.id}-name`, 'add-color');
     });
 
     list.appendChild(row);
@@ -168,8 +212,11 @@ function renderPalette() {
 
 $('#add-color').addEventListener('click', () => {
   const hue = Math.floor(Math.random() * 360);
-  state.colors.push({ id: newId(), name: `Color ${state.colors.length + 1}`, hex: hslToHex(hue, 45, 50) });
-  update();
+  const color = { id: newId(), name: `Color ${state.colors.length + 1}`, hex: hslToHex(hue, 45, 50) };
+  state.colors.push(color);
+  // Move to the new color's name, selected so typing replaces the placeholder.
+  update(`color-${color.id}-name`);
+  $(`[data-key="color-${color.id}-name"]`)?.select();
 });
 
 function hslToHex(h, s, l) {
@@ -182,23 +229,31 @@ function hslToHex(h, s, l) {
 
 // ---------- stripe editors ----------
 
-function renderStripeList(listEl, stripes) {
+// `kind` is 'warp' or 'weft'; it goes into every control's name and focus key.
+function renderStripeList(listEl, stripes, kind) {
   const tpl = $('#stripe-row');
+  const Kind = kind[0].toUpperCase() + kind.slice(1);
   listEl.replaceChildren();
 
   stripes.forEach((stripe, index) => {
+    const n = index + 1;
+    const key = (part) => `${kind}-${index}-${part}`;
     const row = tpl.content.firstElementChild.cloneNode(true);
     const swatches = row.querySelector('.swatches');
     const count = row.querySelector('.count');
+    const up = row.querySelector('.up');
+    const down = row.querySelector('.down');
+    const remove = row.querySelector('.remove');
+
+    swatches.setAttribute('aria-label', `${Kind} stripe ${n} color`);
 
     // Radio group: one Tab stop per stripe (the selected color); arrow keys
     // pick the previous / next color, like native radio buttons.
     const pick = (colorIndex) => {
-      const n = state.colors.length;
-      const color = state.colors[((colorIndex % n) + n) % n];
+      const total = state.colors.length;
+      const color = state.colors[((colorIndex % total) + total) % total];
       stripe.colorId = color.id;
-      pendingSwatchFocus = { stripes, index, colorId: color.id };
-      update();
+      update(key(`swatch-${color.id}`));
     };
     state.colors.forEach((color, colorIndex) => {
       const checked = color.id === stripe.colorId;
@@ -206,12 +261,13 @@ function renderStripeList(listEl, stripes) {
       b.type = 'button';
       b.className = 'swatch';
       b.style.background = color.hex;
-      b.title = color.name;
-      b.dataset.colorId = color.id;
+      b.dataset.key = key(`swatch-${color.id}`);
       b.tabIndex = checked ? 0 : -1;
       b.setAttribute('role', 'radio');
-      b.setAttribute('aria-label', color.name);
       b.setAttribute('aria-checked', String(checked));
+      // Unique per stripe, color first so it's what you hear when arrowing.
+      b.setAttribute('aria-label', `${colorLabel(color)}, ${kind} stripe ${n}`);
+      b.title = colorLabel(color);
       b.addEventListener('click', () => pick(colorIndex));
       b.addEventListener('keydown', (e) => {
         const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
@@ -223,6 +279,8 @@ function renderStripeList(listEl, stripes) {
     });
 
     count.value = stripe.count;
+    count.dataset.key = key('count');
+    count.setAttribute('aria-label', `${Kind} stripe ${n} threads`);
     count.addEventListener('input', () => {
       stripe.count = clampInt(count.value, 1, 500, stripe.count);
       save();
@@ -232,23 +290,30 @@ function renderStripeList(listEl, stripes) {
     // Once you leave the field, show the value actually being used (e.g. 0 → 1).
     count.addEventListener('change', () => { count.value = stripe.count; });
 
-    const up = row.querySelector('.up');
-    const down = row.querySelector('.down');
+    up.dataset.key = key('up');
+    down.dataset.key = key('down');
+    remove.dataset.key = key('delete');
+    setName(up, `Move ${kind} stripe ${n} up`);
+    setName(down, `Move ${kind} stripe ${n} down`);
+    setName(remove, `Delete ${kind} stripe ${n}`);
     up.disabled = index === 0;
     down.disabled = index === stripes.length - 1;
-    up.addEventListener('click', () => {
-      [stripes[index - 1], stripes[index]] = [stripes[index], stripes[index - 1]];
-      pendingMove = { stripes, from: index, to: index - 1, button: 'up' };
-      update();
-    });
-    down.addEventListener('click', () => {
-      [stripes[index + 1], stripes[index]] = [stripes[index], stripes[index + 1]];
-      pendingMove = { stripes, from: index, to: index + 1, button: 'down' };
-      update();
-    });
-    row.querySelector('.remove').addEventListener('click', () => {
+
+    // After a move, keep focus on the same arrow of the moved stripe so you can
+    // keep nudging it; at the end of the list, switch to the other arrow.
+    const move = (to, button, other) => {
+      [stripes[to], stripes[index]] = [stripes[index], stripes[to]];
+      pendingMove = { stripes, from: index, to };
+      update(`${kind}-${to}-${button}`, `${kind}-${to}-${other}`);
+    };
+    up.addEventListener('click', () => move(index - 1, 'up', 'down'));
+    down.addEventListener('click', () => move(index + 1, 'down', 'up'));
+
+    // After deleting, focus the delete button that took this one's place (or
+    // the one above if this was last), or the add button if the list is empty.
+    remove.addEventListener('click', () => {
       stripes.splice(index, 1);
-      update();
+      update(`${kind}-${index}-delete`, `${kind}-${index - 1}-delete`, `add-${kind}`);
     });
 
     listEl.appendChild(row);
@@ -258,31 +323,18 @@ function renderStripeList(listEl, stripes) {
     animateMove(listEl, pendingMove);
     pendingMove = null;
   }
-
-  // The list was rebuilt; put focus back on the swatch that was just chosen.
-  if (pendingSwatchFocus && pendingSwatchFocus.stripes === stripes) {
-    const { index, colorId } = pendingSwatchFocus;
-    listEl.children[index]?.querySelector(`.swatch[data-color-id="${CSS.escape(colorId)}"]`)?.focus();
-    pendingSwatchFocus = null;
-  }
 }
-
-let pendingSwatchFocus = null;
 
 // After a stripe moves up or down, slide the two swapped rows into their new
 // places and flash the moved one, so it's obvious what changed.
 let pendingMove = null;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-function animateMove(listEl, { from, to, button }) {
+function animateMove(listEl, { from, to }) {
   const rows = listEl.children;
   const moved = rows[to];
   const other = rows[from];
   if (!moved || !other) return;
-
-  // Keep keyboard focus on the moved row so you can keep nudging it.
-  const btn = moved.querySelector('.' + button);
-  (btn && !btn.disabled ? btn : moved.querySelector(button === 'up' ? '.down' : '.up'))?.focus();
 
   moved.classList.add('just-moved');
   setTimeout(() => moved.classList.remove('just-moved'), 1200);
@@ -294,17 +346,18 @@ function animateMove(listEl, { from, to, button }) {
   other.animate([{ transform: `translateY(${-dy}px)` }, { transform: 'none' }], ease);
 }
 
-function addStripe(stripes) {
+// Adds a stripe and moves focus to its color choice, the first control in the row.
+function addStripe(stripes, kind) {
   const last = stripes[stripes.length - 1];
   // Default to a different color than the previous stripe, so the new one stands out.
   const lastIdx = last ? state.colors.findIndex((c) => c.id === last.colorId) : -1;
   const color = state.colors[(lastIdx + 1) % state.colors.length];
   stripes.push({ colorId: color.id, count: last ? last.count : 4 });
-  update();
+  update(`${kind}-${stripes.length - 1}-swatch-${color.id}`);
 }
 
-$('#add-warp').addEventListener('click', () => addStripe(state.warp));
-$('#add-weft').addEventListener('click', () => addStripe(state.weft));
+$('#add-warp').addEventListener('click', () => addStripe(state.warp, 'warp'));
+$('#add-weft').addEventListener('click', () => addStripe(state.weft, 'weft'));
 
 $('#warp-repeats').addEventListener('input', (e) => {
   state.warpRepeats = clampInt(e.target.value, 1, 20, state.warpRepeats);
@@ -328,13 +381,19 @@ $('#picks').addEventListener('change', (e) => { e.target.value = state.picks; })
 
 $('#zoom').addEventListener('input', (e) => {
   state.zoom = clampInt(e.target.value, 3, 30, state.zoom);
+  setZoomText();
   save();
   renderCloth();
 });
 
+// A bare "8" means nothing when read aloud; say what the number is.
+function setZoomText() {
+  $('#zoom').setAttribute('aria-valuetext', `${state.zoom} pixels per thread`);
+}
+
 function renderStripes() {
-  renderStripeList($('#warp-stripes'), state.warp);
-  renderStripeList($('#weft-stripes'), state.weft);
+  renderStripeList($('#warp-stripes'), state.warp, 'warp');
+  renderStripeList($('#weft-stripes'), state.weft, 'weft');
 }
 
 function renderSummary() {
@@ -403,12 +462,17 @@ function fitCanvas(ends, picks, zoom, dpr) {
   return null;
 }
 
+// The fit note and empty message are live regions (role="status"), so screen
+// readers announce them. Only touch the text when it changes, so re-rendering
+// on every keystroke doesn't repeat the announcement.
+function setStatus(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 function showClothMessage(text) {
   $('#cloth').hidden = true;
-  $('#fit-note').hidden = true;
-  const empty = $('#empty');
-  empty.textContent = text;
-  empty.hidden = false;
+  setStatus($('#fit-note'), '');
+  setStatus($('#empty'), text);
 }
 
 function renderCloth() {
@@ -428,10 +492,10 @@ function renderCloth() {
     return;
   }
   canvas.hidden = false;
-  $('#empty').hidden = true;
-  const note = $('#fit-note');
-  note.hidden = fit.cell === state.zoom;
-  note.textContent = `Zoomed out to fit: at this size the warp is too wide to draw at your zoom setting.`;
+  setStatus($('#empty'), '');
+  setStatus($('#fit-note'), fit.cell === state.zoom ? ''
+    : 'Zoomed out to fit: at this size the warp is too wide to draw at your zoom setting.');
+  canvas.setAttribute('aria-label', `Woven cloth preview, ${warp.length} warp ends by ${state.picks} picks`);
 
   const weft = [];
   for (let i = 0; i < state.picks; i++) weft.push(weftOne[i % weftOne.length]);
@@ -560,6 +624,7 @@ function renderAll() {
   $('#weft-editor').hidden = state.weftSame;
   $('#picks').value = state.picks;
   $('#zoom').value = state.zoom;
+  setZoomText();
   renderPalette();
   renderStripes();
   renderSummary();
