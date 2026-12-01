@@ -1,0 +1,398 @@
+/* Visual language follows abconnell.github.io (Block Draft Drafter). */
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font-size: 16px;
+  font-family: "DM Sans", Helvetica, Arial, sans-serif;
+  background: #fff;
+  color: #000;
+}
+
+button, input { font: inherit; color: inherit; }
+
+ul, ol { list-style: none; margin: 0; padding: 0; }
+
+.app {
+  display: flex;
+  min-height: 100vh;
+}
+
+/* ── Sidebar ─────────────────────────────────────────────── */
+
+.sidebar {
+  width: 360px;
+  flex-shrink: 0;
+  padding: 20px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+
+.app-title {
+  margin: 0;
+  font-size: 42px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.panel {
+  padding-top: 8px;
+  border-top: 2px solid #000;
+}
+
+summary.panel-title {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  font-weight: 700;
+  user-select: none;
+}
+
+summary.panel-title::-webkit-details-marker { display: none; }
+
+summary.panel-title::after {
+  content: '+';
+  font-size: 22px;
+  font-weight: 300;
+  line-height: 1;
+  opacity: 0.5;
+}
+
+details.panel[open] > summary.panel-title::after { content: '−'; }
+
+.panel-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.panel-content.flush { margin-top: 0; }
+
+/* Save is always expanded, like the original. */
+section.save-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+h2.panel-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.btn-pair { display: flex; gap: 8px; }
+.btn-pair .btn { flex: 1 1 0; }
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-field label { white-space: nowrap; }
+.inline-field input[type="range"] { flex: 1; }
+
+.value-label {
+  min-width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+p.field-note {
+  color: #666;   /* 5.7:1 on white (the original's #999 is 2.8:1) */
+  font-size: 14px;
+  margin: 0;
+}
+
+.sidebar input[type="text"],
+.sidebar input[type="number"] {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #767676;   /* ≥3:1 against white and the gray stripe rows */
+  font-size: 16px;
+  background: #fff;
+}
+
+.sidebar input[type="number"] { width: 80px; }
+
+.sidebar input[type="range"] {
+  width: 100%;
+  accent-color: #000;
+  transform: translateY(-2px);
+}
+
+.sidebar input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: #000;
+}
+
+/* Credit line, styled like the original's info-credit (with darker gray for contrast). */
+.credit {
+  margin-top: auto;   /* sits at the bottom when the sidebar is taller than its content */
+  font-family: "DM Mono", monospace;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #666;
+}
+.credit p { margin: 0; }
+.credit a { color: inherit; text-underline-offset: 2px; }
+.credit a:hover { color: #000; }
+
+/* ── Buttons ─────────────────────────────────────────────── */
+
+.btn {
+  display: inline-block;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 999px;
+  border: none;
+  background: #000;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+
+.btn-secondary {
+  background: #fff;
+  border: 1px solid #000;
+  color: #000;
+}
+
+.btn:hover { opacity: 0.8; }
+
+/* One consistent, high-contrast focus ring. */
+.sidebar :focus-visible {
+  outline: 2px solid #000;
+  outline-offset: 2px;
+}
+
+.icon {
+  background: none;
+  border: none;
+  cursor: pointer;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 18px;
+  line-height: 1;
+}
+.icon:hover:not(:disabled) { background: #000; color: #fff; }
+.icon:disabled { opacity: 0.2; cursor: default; }
+
+/* ── Color palette ───────────────────────────────────────── */
+
+.palette { display: flex; flex-direction: column; gap: 8px; }
+
+.color-row { display: flex; align-items: center; gap: 12px; }
+
+.color-name { flex: 1; min-width: 0; }
+
+.color-chip {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid #767676;
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+}
+.color-chip::-webkit-color-swatch-wrapper { padding: 0; }
+.color-chip::-webkit-color-swatch { border: none; border-radius: 7px; }
+.color-chip::-moz-color-swatch { border: none; border-radius: 7px; }
+
+/* ── Stripe lists ────────────────────────────────────────── */
+
+.stripes { display: flex; flex-direction: column; gap: 8px; }
+
+.stripe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #eaeaea;
+}
+
+/* Highlight a stripe that was just moved up or down. */
+.stripe-row.just-moved {
+  position: relative;
+  z-index: 1;
+  animation: moved-flash 1.2s ease-out;
+}
+
+@keyframes moved-flash {
+  0%, 35% { background: #fff; box-shadow: 0 0 0 2px #000, 0 6px 16px rgba(0,0,0,0.18); }
+  100%    { background: #eaeaea; box-shadow: 0 0 0 2px transparent, 0 0 0 transparent; }
+}
+
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+
+.swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #767676;
+  cursor: pointer;
+}
+.swatch[aria-checked="true"] {
+  outline: 2px solid #000;
+  outline-offset: 2px;
+}
+.swatch:focus-visible {
+  outline: 3px solid #000;
+  outline-offset: 3px;
+}
+
+.stripe-row input[type="number"] { width: 64px; }
+
+.row-actions { display: flex; }
+
+/* ── Canvas area ─────────────────────────────────────────── */
+
+.canvas-area {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  position: relative;
+  background: #d9d9d9;
+}
+
+.canvas-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  display: flex;
+}
+.canvas-scroll:focus-visible {
+  outline: 2px solid #000;
+  outline-offset: -4px;
+}
+
+.canvas-inner {
+  margin: auto;   /* centers, but still scrolls when larger than the area */
+  padding: 80px 40px 96px;   /* room so the floating pills never cover the cloth */
+}
+
+/* Floating controls, styled like the original's "Flip cloth" pill. */
+.pill {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: #000;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.zoom-pill {
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.zoom-pill input[type="range"] {
+  width: 160px;
+  accent-color: #fff;
+}
+
+.counts-pill {
+  top: 20px;
+  right: 20px;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Native checkbox restyled as a switch (role="switch" for screen readers). */
+.counts-pill input {
+  appearance: none;
+  margin: 0;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  background: #000;
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.counts-pill input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+.counts-pill input:checked { background: #fff; }
+.counts-pill input:checked::after { background: #000; transform: translateX(14px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .counts-pill input::after { transition: none; }
+}
+
+.pill :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+canvas { display: block; }
+
+/* Status messages stay in the DOM (as live regions) and collapse when empty. */
+.empty { color: #333; max-width: 32em; margin: 0; }
+
+.fit-note {
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: #333;
+}
+.fit-note:empty { margin: 0; }
+
+/* ── Mobile ──────────────────────────────────────────────── */
+
+@media (max-width: 768px) {
+  .app { flex-direction: column; }
+  .sidebar {
+    width: 100%;
+    max-height: none;
+    padding: 16px;
+    gap: 24px;
+  }
+  .app-title { font-size: 32px; }
+  .canvas-area { height: 70vh; }
+  .canvas-inner { padding: 72px 16px 80px; }
+}
