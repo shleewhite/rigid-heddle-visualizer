@@ -284,7 +284,12 @@ p.field-note {
   border-radius: 10px;
   background: #fff;
 }
-.stripe-group.just-moved { animation: moved-flash 1.2s ease-out; }
+.group-item.just-moved .stripe-group { animation: group-moved-flash 1.2s ease-out; }
+
+@keyframes group-moved-flash {
+  0%, 35% { box-shadow: 0 0 0 2px #000, 0 6px 16px rgba(0,0,0,0.18); }
+  100%    { box-shadow: 0 0 0 2px transparent, 0 0 0 transparent; }
+}
 
 .group-header {
   display: flex;

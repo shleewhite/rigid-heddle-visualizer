@@ -23,7 +23,7 @@ const PLAIN_WEAVE = ['down', 'up'];
 const LIFT_PRESETS = {
   'warp-floats': ['up', 'down', 'upStick', 'down'],
   'weft-floats': ['up', 'down', 'stick', 'down'],
-  'plain': ['up', 'down'],
+  'plain': PLAIN_WEAVE,
 };
 
 const MAX_LIFT_STEPS = 48;
@@ -143,8 +143,6 @@ function update(...focusKeys) {
   const activeKey = active?.dataset?.key;
   save();
   renderAll();
-// Canvas text can't use DM Sans until it has loaded; redraw once it has.
-document.fonts?.ready.then(() => renderCloth());
   if (focusKeys.length) focusByKey(...focusKeys);
   else if (activeKey && !active.isConnected) focusByKey(activeKey);
 }
@@ -505,7 +503,7 @@ function renderGroup(group, index, list, kind, number) {
   const add = row.querySelector('.group-add');
   const ungroup = row.querySelector('.ungroup');
 
-  row.setAttribute('aria-label', name[0].toUpperCase() + name.slice(1));
+  row.querySelector('.stripe-group').setAttribute('aria-label', name[0].toUpperCase() + name.slice(1));
   const refresh = () => {
     const per = threadCount(group.stripes);
     note.textContent = per
@@ -691,7 +689,9 @@ function applyPinch() {
   setZoomText();
   save();
   renderCloth();
-  // Scroll so the same thread is back under the pointer.
+  // Scroll so the same thread is back under the pointer (unless there's no
+  // cloth to show, e.g. it got too large to draw).
+  if ($('#cloth').hidden) return;
   const { clientX, clientY, tx, ty } = pinchAnchor;
   const rect = $('#cloth').getBoundingClientRect();
   const scroller = $('.canvas-scroll');
@@ -706,7 +706,9 @@ $('.canvas-scroll').addEventListener('wheel', (e) => {
   // keep the fractional zoom so many small steps add up.
   if (e.timeStamp - pinchLast > 300 || pinchZoom === null) pinchZoom = state.zoom;
   pinchLast = e.timeStamp;
-  const delta = Math.max(-30, Math.min(30, e.deltaY));
+  // Firefox mouse wheels count in lines (deltaMode 1) or pages (2), not pixels.
+  const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+  const delta = Math.max(-30, Math.min(30, px));
   pinchTo(pinchZoom * Math.exp(-delta * 0.01), e.clientX, e.clientY);
 }, { passive: false });
 
@@ -726,6 +728,14 @@ $('.canvas-scroll').addEventListener('gestureend', (e) => {
   e.preventDefault();
   gestureStart = null;
 });
+
+// The "wider than the preview" note depends on the preview's size, so redraw
+// (once things settle) when it changes.
+let resizeTimer = 0;
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(renderCloth, 200);
+}).observe($('.canvas-scroll'));
 
 // Zoom so the whole width of the cloth fits in the preview.
 $('#zoom-fit').addEventListener('click', () => {

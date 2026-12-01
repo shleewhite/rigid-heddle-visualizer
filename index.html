@@ -166,20 +166,22 @@
   </template>
 
   <template id="group-row">
-    <li class="stripe-group" role="group">
-      <div class="group-header">
-        <label class="group-repeats">Repeat <span aria-hidden="true">×</span> <input type="number" class="repeats" min="1"></label>
-        <div class="row-actions">
-          <button type="button" class="icon up">↑</button>
-          <button type="button" class="icon down">↓</button>
-          <button type="button" class="icon remove">×</button>
+    <li class="group-item">
+      <div class="stripe-group" role="group">
+        <div class="group-header">
+          <label class="group-repeats">Repeat <span aria-hidden="true">×</span> <input type="number" class="repeats" min="1"></label>
+          <div class="row-actions">
+            <button type="button" class="icon up">↑</button>
+            <button type="button" class="icon down">↓</button>
+            <button type="button" class="icon remove">×</button>
+          </div>
         </div>
-      </div>
-      <ol class="stripes"></ol>
-      <p class="field-note group-note"></p>
-      <div class="btn-pair">
-        <button type="button" class="btn btn-secondary btn-small group-add">Add stripe</button>
-        <button type="button" class="btn btn-secondary btn-small ungroup">Ungroup</button>
+        <ol class="stripes"></ol>
+        <p class="field-note group-note"></p>
+        <div class="btn-pair">
+          <button type="button" class="btn btn-secondary btn-small group-add">Add stripe</button>
+          <button type="button" class="btn btn-secondary btn-small ungroup">Ungroup</button>
+        </div>
       </div>
     </li>
   </template>
