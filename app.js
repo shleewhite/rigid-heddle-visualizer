@@ -456,13 +456,12 @@ const MAX_CANVAS_AREA = 16777216;
 const BAR = 16;   // thickness of the warp / weft color bars
 const GAP = 24;   // space between the bars and the cloth
 
-// Thread-count labels: two staggered rows above the warp bar and two columns
-// right of the weft bar, so narrow neighbouring stripes don't overlap.
+// Thread-count labels: one row above the warp bar, one column right of the
+// weft bar. A stripe only gets a label if the number fits within the stripe.
 const LABEL_FONT = '600 11px "DM Sans", Helvetica, Arial, sans-serif';
-const LABEL_ROW = 14;                     // height of one row of warp labels
-const LABEL_TOP = LABEL_ROW * 2 + 4;      // space above the warp bar
-const LABEL_COL = 28;                     // width of one column of weft labels
-const LABEL_RIGHT = 6 + LABEL_COL * 2;    // space right of the weft bar
+const LABEL_TOP = 18;        // space above the warp bar
+const LABEL_RIGHT = 6 + 24;  // space right of the weft bar
+const LABEL_HEIGHT = 12;     // a weft stripe must be at least this tall to be labelled
 
 // Pick the largest thread size (up to the zoom setting) and pixel density that
 // fit within the limits. Returns null if even 1px threads won't fit.
@@ -495,10 +494,9 @@ function showClothMessage(text) {
   setStatus($('#empty'), text);
 }
 
-// Write each stripe's thread count next to the color bars. Labels go in the
-// first of two rows (warp) or columns (weft) where they don't overlap the
-// previous label. If neither has room the label is skipped, since overlapping
-// numbers can't be read anyway. Returns how many were skipped.
+// Write each stripe's thread count next to the color bars, centred on the
+// stripe. Stripes too narrow (warp) or too short (weft) for their number are
+// left unlabelled rather than crowding their neighbours. Returns how many.
 function drawCountLabels(ctx, warpSegments, weftSegments, { cell, labelTop, barX, clothTop, picks }) {
   ctx.save();
   ctx.font = LABEL_FONT;
@@ -507,29 +505,16 @@ function drawCountLabels(ctx, warpSegments, weftSegments, { cell, labelTop, barX
   let skipped = 0;
 
   ctx.textAlign = 'center';
-  const rowY = [labelTop - 4 - LABEL_ROW / 2, labelTop - 4 - LABEL_ROW * 1.5];
-  const rowRight = [-Infinity, -Infinity];
   for (const seg of warpSegments) {
     const text = String(seg.count);
-    const half = ctx.measureText(text).width / 2;
-    const cx = (seg.start + seg.shown / 2) * cell;
-    const row = rowRight.findIndex((right) => cx - half >= right + 3);
-    if (row === -1) { skipped++; continue; }
-    ctx.fillText(text, cx, rowY[row]);
-    rowRight[row] = cx + half;
+    if (seg.shown * cell < ctx.measureText(text).width + 4) { skipped++; continue; }
+    ctx.fillText(text, (seg.start + seg.shown / 2) * cell, labelTop - 4 - 6);
   }
 
   ctx.textAlign = 'left';
-  const colX = [barX, barX + LABEL_COL];
-  const colTop = [Infinity, Infinity];   // labels are placed bottom (pick 1) to top
-  const half = 6;
   for (const seg of weftSegments) {
-    const text = String(seg.count);
-    const cy = clothTop + (picks - seg.start - seg.shown / 2) * cell;
-    const col = colTop.findIndex((top) => cy + half <= top - 2);
-    if (col === -1) { skipped++; continue; }
-    ctx.fillText(text, colX[col], cy);
-    colTop[col] = cy - half;
+    if (seg.shown * cell < LABEL_HEIGHT) { skipped++; continue; }
+    ctx.fillText(String(seg.count), barX, clothTop + (picks - seg.start - seg.shown / 2) * cell);
   }
   ctx.restore();
   return skipped;
