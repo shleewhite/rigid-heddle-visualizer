@@ -29,7 +29,10 @@
         <div class="panel-content">
           <p class="field-note">Stripes in order, left to right. Threads alternate slot, hole, slot, hole…</p>
           <ol id="warp-stripes" class="stripes"></ol>
-          <button type="button" id="add-warp" class="btn btn-secondary" data-key="add-warp">Add warp stripe</button>
+          <div class="btn-pair">
+            <button type="button" id="add-warp" class="btn btn-secondary" data-key="add-warp">Add stripe</button>
+            <button type="button" id="add-warp-group" class="btn btn-secondary" data-key="add-warp-group">Add repeat group</button>
+          </div>
           <div class="inline-field">
             <label for="warp-repeats">Repeats</label>
             <input type="range" id="warp-repeats" min="1" max="20" value="3">
@@ -57,6 +60,44 @@
         </div>
       </details>
 
+      <details class="panel">
+        <summary class="panel-title">Pick-up stick</summary>
+        <div class="panel-content">
+          <div class="field-row">
+            <label for="pickup-enabled">Use a pick-up stick?</label>
+            <input type="checkbox" id="pickup-enabled">
+          </div>
+          <div id="pickup-editor" class="panel-content flush">
+            <p class="field-note">The stick sits behind the heddle, under some of the slot threads.</p>
+            <fieldset class="stick-fields">
+              <legend class="sub-title">Stick</legend>
+              <label>Pick up <input type="number" id="stick-up" min="1" max="50"></label>
+              <label>Skip <input type="number" id="stick-skip" min="1" max="50"></label>
+              <label>Start at slot <input type="number" id="stick-start" min="1"></label>
+            </fieldset>
+            <p id="stick-summary" class="field-note"></p>
+
+            <h3 class="sub-title" id="lift-plan-title">Lift plan</h3>
+            <p class="field-note">One shed per pick, from the bottom of the cloth up. The sequence repeats.</p>
+            <ul class="shed-notes field-note">
+              <li><strong>Up + stick:</strong> heddle up, stick flat and slid forward to the heddle.</li>
+              <li><strong>Neutral + stick:</strong> heddle in neutral, stick turned on edge behind it.</li>
+            </ul>
+            <p class="field-note">A float is a thread that passes over more than one crossing thread. In the preview it's drawn as one long strand; turn on <strong>Highlight floats</strong> to fade out everything else.</p>
+            <ol id="lift-plan" class="stripes" aria-labelledby="lift-plan-title"></ol>
+            <button type="button" id="add-lift" class="btn btn-secondary" data-key="add-lift">Add pick</button>
+            <div class="presets" role="group" aria-labelledby="presets-label">
+              <span id="presets-label" class="sub-title">Presets</span>
+              <div class="btn-pair">
+                <button type="button" class="btn btn-secondary btn-small" data-preset="warp-floats">Warp floats</button>
+                <button type="button" class="btn btn-secondary btn-small" data-preset="weft-floats">Weft floats</button>
+                <button type="button" class="btn btn-secondary btn-small" data-preset="plain">Plain</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
       <section class="panel save-panel">
         <h2 class="panel-title">Save</h2>
         <button type="button" id="download-image" class="btn">Download Image</button>
@@ -77,10 +118,16 @@
     </aside>
 
     <main class="canvas-area">
-      <label class="pill counts-pill">
-        <input type="checkbox" id="show-counts" role="switch">
-        Show thread counts
-      </label>
+      <div class="top-pills">
+        <label class="pill switch-pill">
+          <input type="checkbox" id="highlight-floats" role="switch">
+          Highlight floats
+        </label>
+        <label class="pill switch-pill">
+          <input type="checkbox" id="show-counts" role="switch">
+          Show thread counts
+        </label>
+      </div>
       <!-- Focusable so keyboard users can scroll a cloth that's bigger than the area. -->
       <div class="canvas-scroll" tabindex="0" role="region" aria-label="Cloth preview">
         <div class="canvas-inner">
@@ -91,7 +138,8 @@
       </div>
       <div class="pill zoom-pill">
         <label for="zoom">Zoom</label>
-        <input type="range" id="zoom" min="3" max="30" value="8">
+        <input type="range" id="zoom" min="1" max="30" value="8">
+        <button type="button" id="zoom-fit" class="pill-btn">Fit width</button>
       </div>
     </main>
   </div>
@@ -109,6 +157,39 @@
     <li class="stripe-row">
       <div class="swatches" role="radiogroup"></div>
       <input type="number" class="count" min="1" max="500">
+      <div class="row-actions">
+        <button type="button" class="icon up">↑</button>
+        <button type="button" class="icon down">↓</button>
+        <button type="button" class="icon remove">×</button>
+      </div>
+    </li>
+  </template>
+
+  <template id="group-row">
+    <li class="group-item">
+      <div class="stripe-group" role="group">
+        <div class="group-header">
+          <label class="group-repeats">Repeat <span aria-hidden="true">×</span> <input type="number" class="repeats" min="1"></label>
+          <div class="row-actions">
+            <button type="button" class="icon up">↑</button>
+            <button type="button" class="icon down">↓</button>
+            <button type="button" class="icon remove">×</button>
+          </div>
+        </div>
+        <ol class="stripes"></ol>
+        <p class="field-note group-note"></p>
+        <div class="btn-pair">
+          <button type="button" class="btn btn-secondary btn-small group-add">Add stripe</button>
+          <button type="button" class="btn btn-secondary btn-small ungroup">Ungroup</button>
+        </div>
+      </div>
+    </li>
+  </template>
+
+  <template id="lift-row">
+    <li class="stripe-row lift-row">
+      <span class="pick-num"></span>
+      <select class="shed"></select>
       <div class="row-actions">
         <button type="button" class="icon up">↑</button>
         <button type="button" class="icon down">↓</button>

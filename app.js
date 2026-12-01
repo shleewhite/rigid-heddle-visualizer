@@ -1,9 +1,36 @@
 // Rigid Heddle Visualizer
-// Plain weave: on a rigid heddle, threads alternate slot / hole. Raising the
-// heddle lifts the hole threads; lowering it lifts the slot threads. So at any
-// crossing, the warp shows when (end + pick) is even, otherwise the weft shows.
+// On a rigid heddle, threads alternate slot / hole: ends 0, 2, 4… (counting
+// from the left, from 0) are in slots and ends 1, 3, 5… are in holes. Raising
+// the heddle lifts the hole threads; lowering it lifts the slot threads. A
+// pick-up stick sits behind the heddle under some of the slot threads, so it
+// can lift those too. Each pick is woven in one shed (see SHEDS); wherever a
+// warp end is lifted the warp shows, otherwise the weft shows.
 
 const STORAGE_KEY = 'rhv-design-v1';
+
+// The sheds you can make with a rigid heddle and one pick-up stick. (Heddle
+// down with the stick isn't one: the stick has to be pushed back for that.)
+const SHEDS = {
+  up: 'Heddle up',
+  down: 'Heddle down',
+  upStick: 'Up + stick',        // stick flat, slid forward to the heddle
+  stick: 'Neutral + stick',     // heddle in neutral, stick turned on edge
+};
+
+// Without a pick-up stick the cloth is plain weave: down, up, down, up…
+const PLAIN_WEAVE = ['down', 'up'];
+
+const LIFT_PRESETS = {
+  'warp-floats': ['up', 'down', 'upStick', 'down'],
+  'weft-floats': ['up', 'down', 'stick', 'down'],
+  'plain': PLAIN_WEAVE,
+};
+
+const MAX_LIFT_STEPS = 48;
+const MAX_GROUP_REPEATS = 100;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 30;
+const FLOAT_WARNING = 5;   // floats longer than this many threads tend to snag
 
 const DEFAULT_STATE = {
   colors: [
@@ -26,6 +53,14 @@ const DEFAULT_STATE = {
   picks: 54,
   zoom: 8,
   showCounts: false,
+  highlightFloats: false,
+  pickup: {
+    enabled: false,
+    // The stick goes under `up` slot threads, then skips `skip`, repeating,
+    // starting at slot thread number `start` (1-based).
+    stick: { up: 1, skip: 1, start: 1 },
+    sequence: [...LIFT_PRESETS['warp-floats']],
+  },
 };
 
 let state = load();
@@ -57,16 +92,42 @@ function normalize(data) {
   const stripes = (list) => (Array.isArray(list) ? list : [])
     .filter((s) => s && ids.has(s.colorId))
     .map((s) => ({ colorId: s.colorId, count: clampInt(s.count, 1, 500, 1) }));
+  // The warp can also hold repeat groups (one level deep).
+  const items = (list) => (Array.isArray(list) ? list : [])
+    .map((s) => (isGroup(s)
+      ? { repeats: clampInt(s.repeats, 1, MAX_GROUP_REPEATS, 2), stripes: stripes(s.stripes) }
+      : s))
+    .filter((s) => s && (isGroup(s) || ids.has(s.colorId)))
+    .map((s) => (isGroup(s) ? s : { colorId: s.colorId, count: clampInt(s.count, 1, 500, 1) }));
 
   return {
     colors,
-    warp: stripes(data.warp),
+    warp: items(data.warp),
     warpRepeats: clampInt(data.warpRepeats, 1, 20, d.warpRepeats),
     weftSame: typeof data.weftSame === 'boolean' ? data.weftSame : d.weftSame,
     weft: stripes(data.weft),
     picks: clampInt(data.picks, 2, 1000, d.picks),
-    zoom: clampInt(data.zoom, 3, 30, d.zoom),
+    zoom: clampInt(data.zoom, MIN_ZOOM, MAX_ZOOM, d.zoom),
     showCounts: typeof data.showCounts === 'boolean' ? data.showCounts : d.showCounts,
+    highlightFloats: typeof data.highlightFloats === 'boolean' ? data.highlightFloats : d.highlightFloats,
+    pickup: normalizePickup(data.pickup, d.pickup),
+  };
+}
+
+// Designs saved before pick-up sticks existed have no `pickup`; they get the
+// default (turned off), so they look the same as before.
+function normalizePickup(p, d) {
+  if (!p || typeof p !== 'object') return d;
+  const s = p.stick && typeof p.stick === 'object' ? p.stick : {};
+  const up = clampInt(s.up, 1, 50, d.stick.up);
+  const skip = clampInt(s.skip, 1, 50, d.stick.skip);
+  const sequence = (Array.isArray(p.sequence) ? p.sequence : [])
+    .filter((shed) => Object.hasOwn(SHEDS, shed))
+    .slice(0, MAX_LIFT_STEPS);
+  return {
+    enabled: typeof p.enabled === 'boolean' ? p.enabled : d.enabled,
+    stick: { up, skip, start: clampInt(s.start, 1, up + skip, d.stick.start) },
+    sequence: sequence.length ? sequence : d.sequence,
   };
 }
 
@@ -82,8 +143,6 @@ function update(...focusKeys) {
   const activeKey = active?.dataset?.key;
   save();
   renderAll();
-// Canvas text can't use DM Sans until it has loaded; redraw once it has.
-document.fonts?.ready.then(() => renderCloth());
   if (focusKeys.length) focusByKey(...focusKeys);
   else if (activeKey && !active.isConnected) focusByKey(activeKey);
 }
@@ -132,8 +191,36 @@ function clampInt(value, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+// ---------- stripe lists ----------
+// A stripe list holds stripes { colorId, count } and, in the warp, repeat
+// groups { repeats, stripes: [stripe…] }. Groups don't nest.
+
+function isGroup(item) {
+  return !!item && Array.isArray(item.stripes);
+}
+
+// The stripes in thread order, with each group written out `repeats` times.
+function flatten(list) {
+  const out = [];
+  for (const item of list) {
+    if (!isGroup(item)) out.push(item);
+    else for (let r = 0; r < item.repeats; r++) out.push(...item.stripes);
+  }
+  return out;
+}
+
+const threadCount = (list) => flatten(list).reduce((n, s) => n + s.count, 0);
+
+// Remove every stripe of one color, including those inside groups.
+function withoutColor(list, colorId) {
+  return list
+    .filter((item) => isGroup(item) || item.colorId !== colorId)
+    .map((item) => (isGroup(item) ? { ...item, stripes: item.stripes.filter((s) => s.colorId !== colorId) } : item));
+}
+
 // Expand a stripe list into one hex color per thread.
-function expand(stripes, repeats = 1) {
+function expand(list, repeats = 1) {
+  const stripes = flatten(list);
   const one = [];
   for (const s of stripes) {
     const c = colorById(s.colorId);
@@ -148,8 +235,8 @@ function expand(stripes, repeats = 1) {
 // The stripes as drawn: [{ start, count }] in thread order, repeating the
 // sequence `repeats` times (or, if repeats is 0, until `limit` threads).
 // The last segment is cut short if it runs past `limit`.
-function stripeSegments(stripes, repeats, limit) {
-  const counts = stripes.filter((s) => colorById(s.colorId)).map((s) => s.count);
+function stripeSegments(list, repeats, limit) {
+  const counts = flatten(list).filter((s) => colorById(s.colorId)).map((s) => s.count);
   const segments = [];
   if (!counts.length) return segments;
   let start = 0;
@@ -161,6 +248,61 @@ function stripeSegments(stripes, repeats, limit) {
     }
   }
   return segments;
+}
+
+// ---------- weave structure ----------
+
+const isSlot = (end) => end % 2 === 0;
+
+// Whether the pick-up stick goes under this end. Only slot threads can be on
+// the stick, counted 1, 2, 3… from the left among the slot threads.
+function onStick(end, stick) {
+  if (!isSlot(end)) return false;
+  const slot = end / 2;
+  const period = stick.up + stick.skip;
+  return (((slot - (stick.start - 1)) % period) + period) % period < stick.up;
+}
+
+// Which ends a shed lifts, as one boolean per warp end.
+function liftedEnds(shed, ends, stick) {
+  const lifted = new Array(ends);
+  for (let e = 0; e < ends; e++) {
+    const hole = !isSlot(e);
+    lifted[e] = shed === 'up' ? hole
+      : shed === 'down' ? !hole
+      : shed === 'upStick' ? hole || onStick(e, stick)
+      : onStick(e, stick);   // 'stick'
+  }
+  return lifted;
+}
+
+// The repeating shed sequence actually used for the cloth.
+function liftPlan() {
+  const p = state.pickup;
+  return p.enabled && p.sequence.length ? p.sequence : PLAIN_WEAVE;
+}
+
+// The longest run of warp over consecutive picks, or weft over consecutive
+// ends. `warpUp[p][e]` says whether end e shows on pick p.
+function longestFloat(warpUp) {
+  let longest = 0;
+  const picks = warpUp.length;
+  const ends = picks ? warpUp[0].length : 0;
+  for (let p = 0; p < picks; p++) {
+    let run = 0;
+    for (let e = 0; e < ends; e++) {
+      run = warpUp[p][e] ? 0 : run + 1;
+      longest = Math.max(longest, run);
+    }
+  }
+  for (let e = 0; e < ends; e++) {
+    let run = 0;
+    for (let p = 0; p < picks; p++) {
+      run = warpUp[p][e] ? run + 1 : 0;
+      longest = Math.max(longest, run);
+    }
+  }
+  return longest;
 }
 
 // ---------- palette ----------
@@ -200,15 +342,16 @@ function renderPalette() {
 
     remove.disabled = state.colors.length <= 1;
     remove.addEventListener('click', () => {
-      const inUse = [...state.warp, ...state.weft].some((s) => s.colorId === color.id);
+      const inUse = [...state.warp.flatMap((s) => (isGroup(s) ? s.stripes : [s])), ...state.weft]
+        .some((s) => s.colorId === color.id);
       if (inUse && !confirm(`"${colorLabel(color)}" is used in your warp or weft. Remove it and those stripes?`)) return;
       // Focus goes to the delete button that takes this one's place (or the
       // one above, if this was last). If that's disabled because only one
       // color is left, fall back to that color's name.
       const neighbor = state.colors[i + 1] || state.colors[i - 1];
       state.colors = state.colors.filter((c) => c.id !== color.id);
-      state.warp = state.warp.filter((s) => s.colorId !== color.id);
-      state.weft = state.weft.filter((s) => s.colorId !== color.id);
+      state.warp = withoutColor(state.warp, color.id);
+      state.weft = withoutColor(state.weft, color.id);
       update(`color-${neighbor.id}-delete`, `color-${neighbor.id}-name`, 'add-color');
     });
 
@@ -235,73 +378,89 @@ function hslToHex(h, s, l) {
 
 // ---------- stripe editors ----------
 
-// `kind` is 'warp' or 'weft'; it goes into every control's name and focus key.
-function renderStripeList(listEl, stripes, kind) {
+// `kind` is 'warp' or 'weft'. `opts` is for a list inside a repeat group:
+//   prefix  – start of every control's focus key (default: kind)
+//   label   – how a stripe is named for screen readers (default: "warp stripe")
+//   addKey  – focus key of the list's "add" button, for after the last delete
+//   onCount – called after a thread count changes
+// Items that are repeat groups are drawn by renderGroup.
+function renderStripeList(listEl, stripes, kind, opts = {}) {
   const tpl = $('#stripe-row');
-  const Kind = kind[0].toUpperCase() + kind.slice(1);
+  const prefix = opts.prefix ?? kind;
+  const label = opts.label ?? `${kind} stripe`;
+  const Label = label[0].toUpperCase() + label.slice(1);
+  const addKey = opts.addKey ?? `add-${kind}`;
   listEl.replaceChildren();
 
+  let groupNumber = 0;
   stripes.forEach((stripe, index) => {
     const n = index + 1;
-    const key = (part) => `${kind}-${index}-${part}`;
-    const row = tpl.content.firstElementChild.cloneNode(true);
-    const swatches = row.querySelector('.swatches');
-    const count = row.querySelector('.count');
+    const key = (part) => `${prefix}-${index}-${part}`;
+
+    let row;
+    if (isGroup(stripe)) {
+      row = renderGroup(stripe, index, stripes, kind, ++groupNumber);
+    } else {
+      row = tpl.content.firstElementChild.cloneNode(true);
+      const swatches = row.querySelector('.swatches');
+      const count = row.querySelector('.count');
+      swatches.setAttribute('aria-label', `${Label} ${n} color`);
+
+      // Radio group: one Tab stop per stripe (the selected color); arrow keys
+      // pick the previous / next color, like native radio buttons.
+      const pick = (colorIndex) => {
+        const total = state.colors.length;
+        const color = state.colors[((colorIndex % total) + total) % total];
+        stripe.colorId = color.id;
+        update(key(`swatch-${color.id}`));
+      };
+      state.colors.forEach((color, colorIndex) => {
+        const checked = color.id === stripe.colorId;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'swatch';
+        b.style.background = color.hex;
+        b.dataset.key = key(`swatch-${color.id}`);
+        b.tabIndex = checked ? 0 : -1;
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', String(checked));
+        // Unique per stripe, color first so it's what you hear when arrowing.
+        b.setAttribute('aria-label', `${colorLabel(color)}, ${label} ${n}`);
+        b.title = colorLabel(color);
+        b.addEventListener('click', () => pick(colorIndex));
+        b.addEventListener('keydown', (e) => {
+          const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+          if (!step) return;
+          e.preventDefault();
+          pick(colorIndex + step);
+        });
+        swatches.appendChild(b);
+      });
+
+      count.value = stripe.count;
+      count.dataset.key = key('count');
+      count.setAttribute('aria-label', `${Label} ${n} threads`);
+      count.addEventListener('input', () => {
+        stripe.count = clampInt(count.value, 1, 500, stripe.count);
+        save();
+        renderSummary();
+        renderCloth();
+        opts.onCount?.();
+      });
+      // Once you leave the field, show the value actually being used (e.g. 0 → 1).
+      count.addEventListener('change', () => { count.value = stripe.count; });
+    }
+
+    const what = isGroup(stripe) ? `${kind} repeat group ${groupNumber}` : `${label} ${n}`;
     const up = row.querySelector('.up');
     const down = row.querySelector('.down');
     const remove = row.querySelector('.remove');
-
-    swatches.setAttribute('aria-label', `${Kind} stripe ${n} color`);
-
-    // Radio group: one Tab stop per stripe (the selected color); arrow keys
-    // pick the previous / next color, like native radio buttons.
-    const pick = (colorIndex) => {
-      const total = state.colors.length;
-      const color = state.colors[((colorIndex % total) + total) % total];
-      stripe.colorId = color.id;
-      update(key(`swatch-${color.id}`));
-    };
-    state.colors.forEach((color, colorIndex) => {
-      const checked = color.id === stripe.colorId;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'swatch';
-      b.style.background = color.hex;
-      b.dataset.key = key(`swatch-${color.id}`);
-      b.tabIndex = checked ? 0 : -1;
-      b.setAttribute('role', 'radio');
-      b.setAttribute('aria-checked', String(checked));
-      // Unique per stripe, color first so it's what you hear when arrowing.
-      b.setAttribute('aria-label', `${colorLabel(color)}, ${kind} stripe ${n}`);
-      b.title = colorLabel(color);
-      b.addEventListener('click', () => pick(colorIndex));
-      b.addEventListener('keydown', (e) => {
-        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-        if (!step) return;
-        e.preventDefault();
-        pick(colorIndex + step);
-      });
-      swatches.appendChild(b);
-    });
-
-    count.value = stripe.count;
-    count.dataset.key = key('count');
-    count.setAttribute('aria-label', `${Kind} stripe ${n} threads`);
-    count.addEventListener('input', () => {
-      stripe.count = clampInt(count.value, 1, 500, stripe.count);
-      save();
-      renderSummary();
-      renderCloth();
-    });
-    // Once you leave the field, show the value actually being used (e.g. 0 → 1).
-    count.addEventListener('change', () => { count.value = stripe.count; });
-
     up.dataset.key = key('up');
     down.dataset.key = key('down');
     remove.dataset.key = key('delete');
-    setName(up, `Move ${kind} stripe ${n} up`);
-    setName(down, `Move ${kind} stripe ${n} down`);
-    setName(remove, `Delete ${kind} stripe ${n}`);
+    setName(up, `Move ${what} up`);
+    setName(down, `Move ${what} down`);
+    setName(remove, `Delete ${what}`);
     up.disabled = index === 0;
     down.disabled = index === stripes.length - 1;
 
@@ -310,7 +469,7 @@ function renderStripeList(listEl, stripes, kind) {
     const move = (to, button, other) => {
       [stripes[to], stripes[index]] = [stripes[index], stripes[to]];
       pendingMove = { stripes, from: index, to };
-      update(`${kind}-${to}-${button}`, `${kind}-${to}-${other}`);
+      update(`${prefix}-${to}-${button}`, `${prefix}-${to}-${other}`);
     };
     up.addEventListener('click', () => move(index - 1, 'up', 'down'));
     down.addEventListener('click', () => move(index + 1, 'down', 'up'));
@@ -318,8 +477,10 @@ function renderStripeList(listEl, stripes, kind) {
     // After deleting, focus the delete button that took this one's place (or
     // the one above if this was last), or the add button if the list is empty.
     remove.addEventListener('click', () => {
+      if (isGroup(stripe) && stripe.stripes.length
+        && !confirm(`Delete ${what} and the ${stripe.stripes.length === 1 ? 'stripe' : `${stripe.stripes.length} stripes`} in it?`)) return;
       stripes.splice(index, 1);
-      update(`${kind}-${index}-delete`, `${kind}-${index - 1}-delete`, `add-${kind}`);
+      update(`${prefix}-${index}-delete`, `${prefix}-${index - 1}-delete`, addKey);
     });
 
     listEl.appendChild(row);
@@ -329,6 +490,63 @@ function renderStripeList(listEl, stripes, kind) {
     animateMove(listEl, pendingMove);
     pendingMove = null;
   }
+}
+
+// A repeat group: "Repeat × N" with its own stripe list inside. `list` is the
+// warp list it sits in, at `index`.
+function renderGroup(group, index, list, kind, number) {
+  const row = $('#group-row').content.firstElementChild.cloneNode(true);
+  const key = (part) => `${kind}-${index}-${part}`;
+  const name = `${kind} repeat group ${number}`;
+  const repeats = row.querySelector('.repeats');
+  const note = row.querySelector('.group-note');
+  const add = row.querySelector('.group-add');
+  const ungroup = row.querySelector('.ungroup');
+
+  row.querySelector('.stripe-group').setAttribute('aria-label', name[0].toUpperCase() + name.slice(1));
+  const refresh = () => {
+    const per = threadCount(group.stripes);
+    note.textContent = per
+      ? `${per} threads per repeat, ${per * group.repeats} in all.`
+      : 'Add stripes to repeat.';
+  };
+  refresh();
+
+  repeats.value = group.repeats;
+  repeats.max = MAX_GROUP_REPEATS;
+  repeats.dataset.key = key('repeats');
+  repeats.setAttribute('aria-label', `Times to repeat ${name}`);
+  repeats.addEventListener('input', () => {
+    group.repeats = clampInt(repeats.value, 1, MAX_GROUP_REPEATS, group.repeats);
+    save();
+    refresh();
+    renderSummary();
+    renderCloth();
+  });
+  repeats.addEventListener('change', () => { repeats.value = group.repeats; });
+
+  const inner = row.querySelector('.stripes');
+  renderStripeList(inner, group.stripes, kind, {
+    prefix: key('s'),
+    label: `${name} stripe`,
+    addKey: key('add'),
+    onCount: refresh,
+  });
+
+  add.dataset.key = key('add');
+  setName(add, `Add a stripe to ${name}`);
+  add.addEventListener('click', () => addStripe(group.stripes, key('s')));
+
+  // Write the group out in full in its place, so the cloth doesn't change.
+  ungroup.dataset.key = key('ungroup');
+  setName(ungroup, `Ungroup ${name}, writing out all ${group.repeats} repeats`);
+  ungroup.addEventListener('click', () => {
+    const copies = flatten([group]).map((s) => ({ ...s }));
+    list.splice(index, 1, ...copies);
+    update(`${kind}-${index}-count`, `add-${kind}`);
+  });
+
+  return row;
 }
 
 // After a stripe moves up or down, slide the two swapped rows into their new
@@ -353,16 +571,29 @@ function animateMove(listEl, { from, to }) {
 }
 
 // Adds a stripe and moves focus to its color choice, the first control in the row.
-function addStripe(stripes, kind) {
-  const last = stripes[stripes.length - 1];
-  // Default to a different color than the previous stripe, so the new one stands out.
+// `prefix` is the list's focus key prefix ('warp', 'weft', or a group's).
+function addStripe(stripes, prefix) {
+  const stripe = nextStripe(stripes);
+  stripes.push(stripe);
+  update(`${prefix}-${stripes.length - 1}-swatch-${stripe.colorId}`);
+}
+
+// A new stripe to follow the list's last one: a different color, so it stands
+// out, and the same thread count.
+function nextStripe(list) {
+  const last = flatten(list).at(-1);
   const lastIdx = last ? state.colors.findIndex((c) => c.id === last.colorId) : -1;
   const color = state.colors[(lastIdx + 1) % state.colors.length];
-  stripes.push({ colorId: color.id, count: last ? last.count : 4 });
-  update(`${kind}-${stripes.length - 1}-swatch-${color.id}`);
+  return { colorId: color.id, count: last ? last.count : 4 };
 }
 
 $('#add-warp').addEventListener('click', () => addStripe(state.warp, 'warp'));
+// A new group starts with one stripe and focus on how many times to repeat it.
+$('#add-warp-group').addEventListener('click', () => {
+  state.warp.push({ repeats: 2, stripes: [nextStripe(state.warp)] });
+  update(`warp-${state.warp.length - 1}-repeats`);
+  $(`[data-key="warp-${state.warp.length - 1}-repeats"]`)?.select();
+});
 $('#add-weft').addEventListener('click', () => addStripe(state.weft, 'weft'));
 
 $('#warp-repeats').addEventListener('input', (e) => {
@@ -386,7 +617,7 @@ $('#picks').addEventListener('input', (e) => {
 $('#picks').addEventListener('change', (e) => { e.target.value = state.picks; });
 
 $('#zoom').addEventListener('input', (e) => {
-  state.zoom = clampInt(e.target.value, 3, 30, state.zoom);
+  state.zoom = clampInt(e.target.value, MIN_ZOOM, MAX_ZOOM, state.zoom);
   setZoomText();
   save();
   renderCloth();
@@ -398,10 +629,125 @@ $('#show-counts').addEventListener('change', (e) => {
   renderCloth();
 });
 
+$('#highlight-floats').addEventListener('change', (e) => {
+  state.highlightFloats = e.target.checked;
+  save();
+  renderCloth();
+});
+
 // A bare "8" means nothing when read aloud; say what the number is.
 function setZoomText() {
   $('#zoom').setAttribute('aria-valuetext', `${state.zoom} pixels per thread`);
 }
+
+// The width the cloth (with its weft bar) can use without scrolling sideways.
+function previewWidth() {
+  const inner = getComputedStyle($('.canvas-inner'));
+  return $('.canvas-scroll').clientWidth - parseFloat(inner.paddingLeft) - parseFloat(inner.paddingRight);
+}
+
+// The width taken by everything right of the cloth: the gap, weft bar and labels.
+const clothExtraWidth = () => GAP + BAR + (state.showCounts ? LABEL_RIGHT : 0);
+
+// ---------- pinch to zoom ----------
+// Trackpad pinches arrive as wheel events with ctrlKey set (Chrome, Firefox,
+// Edge; also Ctrl + mouse wheel), or as gesture events in Safari. Over the
+// cloth they change the preview's zoom instead of the whole page's, keeping
+// the spot under the pointer in place.
+
+let renderedCell = 0;      // pixels per thread in the last drawing (may be less than state.zoom)
+let pinchZoom = null;      // fractional zoom while pinching; state.zoom is whole numbers
+let pinchAnchor = null;    // { clientX, clientY, tx, ty }: the thread position under the pointer
+let pinchFrame = 0;
+let pinchLast = 0;         // when the last pinch event arrived
+
+function clothTopOffset() {
+  return (state.showCounts ? LABEL_TOP : 0) + BAR + GAP;
+}
+
+function pinchTo(zoom, clientX, clientY) {
+  const canvas = $('#cloth');
+  if (canvas.hidden || !renderedCell) return;
+  pinchZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+  // Where the pointer is on the cloth, in threads, from before this pinch step.
+  const rect = canvas.getBoundingClientRect();
+  pinchAnchor = {
+    clientX, clientY,
+    tx: (clientX - rect.left) / renderedCell,
+    ty: (clientY - rect.top - clothTopOffset()) / renderedCell,
+  };
+  // Redraw at most once per frame; pinches fire many events.
+  if (!pinchFrame) pinchFrame = requestAnimationFrame(applyPinch);
+}
+
+function applyPinch() {
+  pinchFrame = 0;
+  const next = Math.round(pinchZoom);
+  if (next === state.zoom) return;
+  state.zoom = next;
+  $('#zoom').value = next;
+  setZoomText();
+  save();
+  renderCloth();
+  // Scroll so the same thread is back under the pointer (unless there's no
+  // cloth to show, e.g. it got too large to draw).
+  if ($('#cloth').hidden) return;
+  const { clientX, clientY, tx, ty } = pinchAnchor;
+  const rect = $('#cloth').getBoundingClientRect();
+  const scroller = $('.canvas-scroll');
+  scroller.scrollLeft += rect.left + tx * renderedCell - clientX;
+  scroller.scrollTop += rect.top + clothTopOffset() + ty * renderedCell - clientY;
+}
+
+$('.canvas-scroll').addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;   // plain scrolling still scrolls
+  e.preventDefault();        // don't zoom the whole page
+  // A new pinch (after a pause) starts from the current zoom; within a pinch,
+  // keep the fractional zoom so many small steps add up.
+  if (e.timeStamp - pinchLast > 300 || pinchZoom === null) pinchZoom = state.zoom;
+  pinchLast = e.timeStamp;
+  // Firefox mouse wheels count in lines (deltaMode 1) or pages (2), not pixels.
+  const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+  const delta = Math.max(-30, Math.min(30, px));
+  pinchTo(pinchZoom * Math.exp(-delta * 0.01), e.clientX, e.clientY);
+}, { passive: false });
+
+$('#zoom').addEventListener('input', () => { pinchZoom = null; });
+
+// Safari: gesturechange's `scale` is relative to where the pinch started.
+let gestureStart = null;
+$('.canvas-scroll').addEventListener('gesturestart', (e) => {
+  e.preventDefault();
+  gestureStart = state.zoom;
+});
+$('.canvas-scroll').addEventListener('gesturechange', (e) => {
+  e.preventDefault();
+  if (gestureStart !== null) pinchTo(gestureStart * e.scale, e.clientX, e.clientY);
+});
+$('.canvas-scroll').addEventListener('gestureend', (e) => {
+  e.preventDefault();
+  gestureStart = null;
+});
+
+// The "wider than the preview" note depends on the preview's size, so redraw
+// (once things settle) when it changes.
+let resizeTimer = 0;
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(renderCloth, 200);
+}).observe($('.canvas-scroll'));
+
+// Zoom so the whole width of the cloth fits in the preview.
+$('#zoom-fit').addEventListener('click', () => {
+  const ends = expand(state.warp, state.warpRepeats).length;
+  if (!ends) return;
+  const cell = Math.floor((previewWidth() - clothExtraWidth()) / ends);
+  state.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cell));
+  $('#zoom').value = state.zoom;
+  setZoomText();
+  save();
+  renderCloth();
+});
 
 function renderStripes() {
   renderStripeList($('#warp-stripes'), state.warp, 'warp');
@@ -409,13 +755,140 @@ function renderStripes() {
 }
 
 function renderSummary() {
-  const perRepeat = state.warp.reduce((n, s) => n + s.count, 0);
+  const perRepeat = threadCount(state.warp);
   const total = perRepeat * state.warpRepeats;
   const slots = Math.ceil(total / 2);
   const holes = Math.floor(total / 2);
   $('#warp-summary').textContent = total
     ? `${total} warp ends (${perRepeat} per repeat) — ${slots} in slots, ${holes} in holes.`
     : 'No warp yet.';
+  renderStickSummary();   // the number of slot threads changes with the warp
+}
+
+// ---------- pick-up stick ----------
+
+function renderPickup() {
+  const p = state.pickup;
+  $('#pickup-enabled').checked = p.enabled;
+  $('#pickup-editor').hidden = !p.enabled;
+  $('#stick-up').value = p.stick.up;
+  $('#stick-skip').value = p.stick.skip;
+  $('#stick-start').value = p.stick.start;
+  $('#stick-start').max = p.stick.up + p.stick.skip;
+  $('#add-lift').disabled = p.sequence.length >= MAX_LIFT_STEPS;
+  renderStickSummary();
+  renderLiftPlan();
+}
+
+function renderStickSummary() {
+  const ends = threadCount(state.warp) * state.warpRepeats;
+  let slots = 0;
+  let picked = 0;
+  for (let e = 0; e < ends; e += 2) {
+    slots++;
+    if (onStick(e, state.pickup.stick)) picked++;
+  }
+  $('#stick-summary').textContent = slots
+    ? `The stick goes under ${picked} of the ${slots} slot threads.`
+    : '';
+}
+
+function renderLiftPlan() {
+  const listEl = $('#lift-plan');
+  const tpl = $('#lift-row');
+  const sequence = state.pickup.sequence;
+  listEl.replaceChildren();
+
+  sequence.forEach((shed, index) => {
+    const n = index + 1;
+    const key = (part) => `lift-${index}-${part}`;
+    const row = tpl.content.firstElementChild.cloneNode(true);
+    const select = row.querySelector('.shed');
+    const up = row.querySelector('.up');
+    const down = row.querySelector('.down');
+    const remove = row.querySelector('.remove');
+
+    row.querySelector('.pick-num').textContent = n;
+    for (const [value, label] of Object.entries(SHEDS)) {
+      select.add(new Option(label, value, false, value === shed));
+    }
+    select.dataset.key = key('shed');
+    select.setAttribute('aria-label', `Pick ${n} shed`);
+    select.addEventListener('change', () => {
+      sequence[index] = select.value;
+      save();
+      renderCloth();
+    });
+
+    up.dataset.key = key('up');
+    down.dataset.key = key('down');
+    remove.dataset.key = key('delete');
+    setName(up, `Move pick ${n} up`);
+    setName(down, `Move pick ${n} down`);
+    setName(remove, `Delete pick ${n}`);
+    up.disabled = index === 0;
+    down.disabled = index === sequence.length - 1;
+    remove.disabled = sequence.length <= 1;
+
+    const move = (to, button, other) => {
+      [sequence[to], sequence[index]] = [sequence[index], sequence[to]];
+      pendingMove = { stripes: sequence, from: index, to };
+      update(`lift-${to}-${button}`, `lift-${to}-${other}`);
+    };
+    up.addEventListener('click', () => move(index - 1, 'up', 'down'));
+    down.addEventListener('click', () => move(index + 1, 'down', 'up'));
+
+    remove.addEventListener('click', () => {
+      sequence.splice(index, 1);
+      update(`lift-${index}-delete`, `lift-${index - 1}-delete`, 'add-lift');
+    });
+
+    listEl.appendChild(row);
+  });
+
+  if (pendingMove && pendingMove.stripes === sequence) {
+    animateMove(listEl, pendingMove);
+    pendingMove = null;
+  }
+}
+
+$('#pickup-enabled').addEventListener('change', (e) => {
+  state.pickup.enabled = e.target.checked;
+  update();
+});
+
+// Typing in the stick fields redraws without rebuilding the panel, so focus stays put.
+for (const field of ['up', 'skip', 'start']) {
+  const input = $(`#stick-${field}`);
+  input.addEventListener('input', () => {
+    const stick = state.pickup.stick;
+    stick[field] = clampInt(input.value, 1, field === 'start' ? stick.up + stick.skip : 50, stick[field]);
+    stick.start = Math.min(stick.start, stick.up + stick.skip);
+    $('#stick-start').max = stick.up + stick.skip;
+    save();
+    renderStickSummary();
+    renderCloth();
+  });
+  input.addEventListener('change', () => {
+    $('#stick-up').value = state.pickup.stick.up;
+    $('#stick-skip').value = state.pickup.stick.skip;
+    $('#stick-start').value = state.pickup.stick.start;
+  });
+}
+
+// A new pick defaults to the opposite heddle position from the last one.
+$('#add-lift').addEventListener('click', () => {
+  const sequence = state.pickup.sequence;
+  const last = sequence[sequence.length - 1];
+  sequence.push(last === 'down' ? 'up' : 'down');
+  update(`lift-${sequence.length - 1}-shed`);
+});
+
+for (const button of document.querySelectorAll('[data-preset]')) {
+  button.addEventListener('click', () => {
+    state.pickup.sequence = [...LIFT_PRESETS[button.dataset.preset]];
+    update();
+  });
 }
 
 // ---------- cloth preview ----------
@@ -423,8 +896,12 @@ function renderSummary() {
 // Small overlay tiles that give each visible thread a rounded, yarn-like shading.
 const shadeCache = new Map();
 
-function shadeTile(size, vertical) {
-  const key = `${size}-${vertical}`;
+// `vertical` is a warp thread, otherwise weft. `caps` says which ends of the
+// cell are darkened where the thread dives under a crossing thread: 'both',
+// 'start' (top / left), 'end' (bottom / right) or 'none'. A float spans several
+// cells, and only its first and last are capped, so it reads as one strand.
+function shadeTile(size, vertical, caps = 'both') {
+  const key = `${size}-${vertical}-${caps}`;
   if (shadeCache.has(key)) return shadeCache.get(key);
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -437,17 +914,22 @@ function shadeTile(size, vertical) {
   grad.addColorStop(1, 'rgba(0,0,0,0.35)');
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
-  // Darken the ends where the thread dives under the crossing thread.
-  const end = vertical ? g.createLinearGradient(0, 0, 0, size) : g.createLinearGradient(0, 0, size, 0);
-  end.addColorStop(0, 'rgba(0,0,0,0.25)');
-  end.addColorStop(0.2, 'rgba(0,0,0,0)');
-  end.addColorStop(0.8, 'rgba(0,0,0,0)');
-  end.addColorStop(1, 'rgba(0,0,0,0.25)');
-  g.fillStyle = end;
-  g.fillRect(0, 0, size, size);
+  if (caps !== 'none') {
+    const start = caps === 'both' || caps === 'start' ? 'rgba(0,0,0,0.25)' : 'rgba(0,0,0,0)';
+    const finish = caps === 'both' || caps === 'end' ? 'rgba(0,0,0,0.25)' : 'rgba(0,0,0,0)';
+    const end = vertical ? g.createLinearGradient(0, 0, 0, size) : g.createLinearGradient(0, 0, size, 0);
+    end.addColorStop(0, start);
+    end.addColorStop(0.2, 'rgba(0,0,0,0)');
+    end.addColorStop(0.8, 'rgba(0,0,0,0)');
+    end.addColorStop(1, finish);
+    g.fillStyle = end;
+    g.fillRect(0, 0, size, size);
+  }
   shadeCache.set(key, c);
   return c;
 }
+
+const capsFor = (atStart, atEnd) => (atStart && atEnd ? 'both' : atStart ? 'start' : atEnd ? 'end' : 'none');
 
 // Browsers refuse to draw on canvases past a certain size and just show nothing.
 // Stay under the strictest common limits (iOS Safari: ~16.7M pixels in total).
@@ -540,12 +1022,19 @@ function renderCloth() {
   }
   canvas.hidden = false;
   setStatus($('#empty'), '');
-  canvas.setAttribute('aria-label', `Woven cloth preview, ${warp.length} warp ends by ${state.picks} picks`);
+  const plan = liftPlan();
+  const weave = state.pickup.enabled ? 'pick-up' : 'plain weave';
+  canvas.setAttribute('aria-label', `Woven cloth preview, ${weave}, ${warp.length} warp ends by ${state.picks} picks`);
 
   const weft = [];
   for (let i = 0; i < state.picks; i++) weft.push(weftOne[i % weftOne.length]);
 
+  // Which ends show on each pick: work out each shed once, then repeat the plan.
+  const sheds = new Map(plan.map((shed) => [shed, liftedEnds(shed, warp.length, state.pickup.stick)]));
+  const warpUp = weft.map((_, p) => sheds.get(plan[p % plan.length]));
+
   const cell = fit.cell;
+  renderedCell = cell;
   const dpr = fit.scale;
   const clothW = warp.length * cell;
   const clothH = weft.length * cell;
@@ -591,26 +1080,48 @@ function renderCloth() {
   }) : 0;
   const notes = [];
   if (fit.cell !== state.zoom) notes.push('Zoomed out to fit: at this size the warp is too wide to draw at your zoom setting.');
+  // Changes at the right-hand side are easy to miss if it's scrolled out of view.
+  else if (warp.length * cell + clothExtraWidth() > previewWidth() + 1) {
+    notes.push('The cloth is wider than the preview: scroll sideways to see the rest, or press Fit width.');
+  }
   if (skipped) notes.push(`${skipped} thread ${skipped === 1 ? 'count is' : 'counts are'} hidden because the stripes are too narrow. Zoom in to see them.`);
+  const float = state.pickup.enabled ? longestFloat(warpUp) : 0;
+  if (float > FLOAT_WARNING) notes.push(`The longest float crosses ${float} threads. Floats longer than about ${FLOAT_WARNING} can snag.`);
   setStatus($('#fit-note'), notes.join(' '));
 
   // Shift the origin so the cloth drawing below starts under the warp bar.
   ctx.translate(0, clothTop);
 
   const tileSize = Math.max(2, Math.round(cell * dpr));
-  const vTile = shadeTile(tileSize, true);
-  const hTile = shadeTile(tileSize, false);
   const shaded = cell >= 5;
+  const highlight = state.pickup.enabled && state.highlightFloats;
+  const picks = weft.length;
+  const ends = warp.length;
+  // Whether the warp shows at (pick, end); off the edge of the cloth counts as
+  // "different", so threads are capped at the edges.
+  const at = (p, e) => (p < 0 || p >= picks || e < 0 || e >= ends ? null : warpUp[p][e]);
 
-  for (let p = 0; p < weft.length; p++) {
+  for (let p = 0; p < picks; p++) {
     // Pick 1 sits at the bottom, like cloth building up on the loom.
-    const y = (weft.length - 1 - p) * cell;
-    for (let e = 0; e < warp.length; e++) {
-      const warpUp = (e + p) % 2 === 0;
-      ctx.fillStyle = warpUp ? warp[e] : weft[p];
+    const y = (picks - 1 - p) * cell;
+    for (let e = 0; e < ends; e++) {
+      const up = warpUp[p][e];
+      ctx.fillStyle = up ? warp[e] : weft[p];
       const x = e * cell;
       ctx.fillRect(x, y, cell, cell);
-      if (shaded) ctx.drawImage(warpUp ? vTile : hTile, x, y, cell, cell);
+
+      // A warp thread continues into the picks above and below while it stays
+      // up; a weft thread continues left and right while it stays on top.
+      const before = up ? at(p + 1, e) === true : at(p, e - 1) === false;   // above / left
+      const after = up ? at(p - 1, e) === true : at(p, e + 1) === false;    // below / right
+      if (shaded) ctx.drawImage(shadeTile(tileSize, up, capsFor(!before, !after)), x, y, cell, cell);
+
+      // Fade every crossing that isn't part of a float, towards the preview's
+      // gray background (not white, or white floats would vanish into it).
+      if (highlight && !before && !after) {
+        ctx.fillStyle = 'rgba(160,160,160,0.75)';
+        ctx.fillRect(x, y, cell, cell);
+      }
     }
   }
 }
@@ -682,10 +1193,14 @@ function renderAll() {
   $('#picks').value = state.picks;
   $('#zoom').value = state.zoom;
   $('#show-counts').checked = state.showCounts;
+  $('#highlight-floats').checked = state.highlightFloats;
+  // Plain weave has no floats, so the switch only shows with a pick-up stick.
+  $('#highlight-floats').closest('.pill').hidden = !state.pickup.enabled;
   setZoomText();
   renderPalette();
   renderStripes();
   renderSummary();
+  renderPickup();
   renderCloth();
 }
 
