@@ -191,18 +191,33 @@ function renderStripeList(listEl, stripes) {
     const swatches = row.querySelector('.swatches');
     const count = row.querySelector('.count');
 
-    state.colors.forEach((color) => {
+    // Radio group: one Tab stop per stripe (the selected color); arrow keys
+    // pick the previous / next color, like native radio buttons.
+    const pick = (colorIndex) => {
+      const n = state.colors.length;
+      const color = state.colors[((colorIndex % n) + n) % n];
+      stripe.colorId = color.id;
+      pendingSwatchFocus = { stripes, index, colorId: color.id };
+      update();
+    };
+    state.colors.forEach((color, colorIndex) => {
+      const checked = color.id === stripe.colorId;
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'swatch';
       b.style.background = color.hex;
       b.title = color.name;
+      b.dataset.colorId = color.id;
+      b.tabIndex = checked ? 0 : -1;
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-label', color.name);
-      b.setAttribute('aria-checked', String(color.id === stripe.colorId));
-      b.addEventListener('click', () => {
-        stripe.colorId = color.id;
-        update();
+      b.setAttribute('aria-checked', String(checked));
+      b.addEventListener('click', () => pick(colorIndex));
+      b.addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        pick(colorIndex + step);
       });
       swatches.appendChild(b);
     });
@@ -214,6 +229,8 @@ function renderStripeList(listEl, stripes) {
       renderSummary();
       renderCloth();
     });
+    // Once you leave the field, show the value actually being used (e.g. 0 → 1).
+    count.addEventListener('change', () => { count.value = stripe.count; });
 
     const up = row.querySelector('.up');
     const down = row.querySelector('.down');
@@ -241,7 +258,16 @@ function renderStripeList(listEl, stripes) {
     animateMove(listEl, pendingMove);
     pendingMove = null;
   }
+
+  // The list was rebuilt; put focus back on the swatch that was just chosen.
+  if (pendingSwatchFocus && pendingSwatchFocus.stripes === stripes) {
+    const { index, colorId } = pendingSwatchFocus;
+    listEl.children[index]?.querySelector(`.swatch[data-color-id="${CSS.escape(colorId)}"]`)?.focus();
+    pendingSwatchFocus = null;
+  }
 }
+
+let pendingSwatchFocus = null;
 
 // After a stripe moves up or down, slide the two swapped rows into their new
 // places and flash the moved one, so it's obvious what changed.
@@ -298,6 +324,7 @@ $('#picks').addEventListener('input', (e) => {
   save();
   renderCloth();
 });
+$('#picks').addEventListener('change', (e) => { e.target.value = state.picks; });
 
 $('#zoom').addEventListener('input', (e) => {
   state.zoom = clampInt(e.target.value, 3, 30, state.zoom);
@@ -486,7 +513,17 @@ $('#download-image').addEventListener('click', () => {
     alert('Add at least one warp stripe and one weft stripe first.');
     return;
   }
-  canvas.toBlob((blob) => blob && downloadBlob(blob, 'rigid-heddle-pattern.png'), 'image/png');
+  // Put the preview on a white background with a margin, so the image doesn't
+  // look odd in viewers that show transparency as black or a checkerboard.
+  const pad = 24 * (canvas.width / parseFloat(canvas.style.width));
+  const out = document.createElement('canvas');
+  out.width = canvas.width + pad * 2;
+  out.height = canvas.height + pad * 2;
+  const g = out.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, out.width, out.height);
+  g.drawImage(canvas, pad, pad);
+  out.toBlob((blob) => blob && downloadBlob(blob, 'rigid-heddle-pattern.png'), 'image/png');
 });
 
 $('#save-json').addEventListener('click', () => {

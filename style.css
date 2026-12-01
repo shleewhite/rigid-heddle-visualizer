@@ -248,6 +248,10 @@ p.field-note {
   outline: 2px solid #000;
   outline-offset: 2px;
 }
+.swatch:focus-visible {
+  outline: 3px solid #000;
+  outline-offset: 3px;
+}
 
 .stripe-row input[type="number"] { width: 64px; }
 
