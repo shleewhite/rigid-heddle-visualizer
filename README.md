@@ -13,7 +13,8 @@ Inspired by [abconnell.github.io](https://abconnell.github.io) ([source](https:/
 3. **Weft** — tick **Same as warp?** for a plaid, or build a separate weft stripe sequence. **Picks to show** sets how tall the preview is.
 4. **Pick-up stick** — tick **Use a pick-up stick?** to weave pick-up patterns. Set which slot threads the stick goes under (pick up *N*, skip *M*, starting at a given slot thread), then build the **lift plan**: one shed per pick, repeating. Each pick can be heddle up, heddle down, up + stick (heddle up, stick flat and slid forward: warp floats), or neutral + stick (heddle in neutral, stick on edge: weft floats). The presets fill in the usual warp-float and weft-float sequences. The preview warns you about floats long enough to snag.
 5. **Zoom** — the slider at the bottom of the preview. Very wide warps are zoomed out automatically so they still fit.
-6. **Save** — download the preview as a PNG, save the design as JSON to load later, or reset to the default design.
+6. **Undo / Redo** — the buttons in the top-left corner of the preview, or ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y on Windows). Zoom and the preview switches aren't part of the history.
+7. **Save** — download the preview as a PNG, copy a share link, save the design as JSON to load later, or reset to the default design. A share link holds the whole design in the URL, so anyone who opens it sees your design (it replaces theirs, but they can undo that).
 
 Your current design is also kept in your browser between visits.
 

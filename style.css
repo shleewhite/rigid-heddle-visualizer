@@ -431,7 +431,25 @@ ul.shed-notes {
   font-weight: 600;
   cursor: pointer;
 }
-.pill-btn:hover { background: #fff; color: #000; }
+.pill-btn:hover:not(:disabled) { background: #fff; color: #000; }
+.pill-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* Undo / redo float in the top-left corner, opposite the switches. */
+.history-pill {
+  top: 20px;
+  left: 20px;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* The switches sit together in the top-right corner. */
 .top-pills {
@@ -439,12 +457,14 @@ ul.shed-notes {
   z-index: 10;
   top: 20px;
   right: 20px;
+  left: 170px;   /* wrap rather than run into the undo / redo pill */
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+  pointer-events: none;   /* the empty part of the row shouldn't block the cloth */
 }
-.top-pills .pill { position: static; }
+.top-pills .pill { position: static; pointer-events: auto; }
 
 .switch-pill {
   cursor: pointer;
