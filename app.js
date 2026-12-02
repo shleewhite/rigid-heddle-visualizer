@@ -133,6 +133,87 @@ function normalizePickup(p, d) {
 
 function save() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  noteChange();
+}
+
+// ---------- undo / redo ----------
+// History holds snapshots of the design (as JSON). View settings (zoom and the
+// two preview switches) aren't part of it, so undo never just moves the zoom.
+// Edits that come in quick succession, like typing a number or dragging a
+// slider, are merged into one step.
+
+const VIEW_KEYS = ['zoom', 'showCounts', 'highlightFloats'];
+const MAX_HISTORY = 100;
+const MERGE_MS = 600;
+
+const edits = { past: [], future: [], current: null, base: null, timer: null };
+
+function snapshot(from = state) {
+  const design = { ...from };
+  for (const k of VIEW_KEYS) delete design[k];
+  return JSON.stringify(design);
+}
+
+function noteChange() {
+  if (edits.current === null) return; // still booting
+  if (edits.base === null) edits.base = edits.current;
+  clearTimeout(edits.timer);
+  edits.timer = setTimeout(commitChange, MERGE_MS);
+  renderHistoryButtons();
+}
+
+function commitChange() {
+  clearTimeout(edits.timer);
+  edits.timer = null;
+  if (edits.base === null) return;
+  const now = snapshot();
+  if (now !== edits.base) {
+    edits.past.push(edits.base);
+    if (edits.past.length > MAX_HISTORY) edits.past.shift();
+    edits.future = [];
+  }
+  edits.current = now;
+  edits.base = null;
+  renderHistoryButtons();
+}
+
+// Replace the whole design (loading a file, a shared link, resetting) as one
+// undoable step.
+function replaceDesign(next) {
+  commitChange();
+  state = next;
+  update();
+  commitChange();
+}
+
+function restore(snap) {
+  const view = Object.fromEntries(VIEW_KEYS.map((k) => [k, state[k]]));
+  state = { ...normalize(JSON.parse(snap)), ...view };
+  edits.current = snap;
+  update();
+  edits.base = null; // update() saved, but that wasn't a new edit
+  clearTimeout(edits.timer);
+  renderHistoryButtons();
+}
+
+function undo() {
+  commitChange();
+  if (!edits.past.length) return;
+  edits.future.push(edits.current);
+  restore(edits.past.pop());
+}
+
+function redo() {
+  commitChange();
+  if (!edits.future.length) return;
+  edits.past.push(edits.current);
+  restore(edits.future.pop());
+}
+
+function renderHistoryButtons() {
+  const pending = edits.base !== null && snapshot() !== edits.base;
+  $('#undo').disabled = !edits.past.length && !pending;
+  $('#redo').disabled = !edits.future.length || pending;
 }
 
 // Save and re-render everything. Rebuilding the lists destroys the focused
@@ -737,6 +818,13 @@ new ResizeObserver(() => {
   resizeTimer = setTimeout(renderCloth, 200);
 }).observe($('.canvas-scroll'));
 
+// When the top-right switches wrap onto a second row, push the cloth down so
+// they don't cover it (see .canvas-inner in style.css).
+new ResizeObserver(() => {
+  const pills = $('.top-pills');
+  $('.canvas-area').style.setProperty('--pills-bottom', `${pills.offsetTop + pills.offsetHeight}px`);
+}).observe($('.top-pills'));
+
 // Zoom so the whole width of the cloth fits in the preview.
 $('#zoom-fit').addEventListener('click', () => {
   const ends = expand(state.warp, state.warpRepeats).length;
@@ -1170,17 +1258,140 @@ $('#load-json-file').addEventListener('change', async (e) => {
   e.target.value = ''; // so choosing the same file again still fires "change"
   if (!file) return;
   try {
-    state = normalize(JSON.parse(await file.text()));
-    update();
+    replaceDesign(normalize(JSON.parse(await file.text())));
   } catch (err) {
     alert(`Couldn't load that file. ${err instanceof SyntaxError ? 'It is not valid JSON.' : err.message}`);
   }
 });
 
 $('#reset').addEventListener('click', () => {
-  if (!confirm('Reset to the default design? Your current colors, warp and weft will be replaced.')) return;
-  state = structuredClone(DEFAULT_STATE);
-  update();
+  if (!confirm('Reset to the default design? Your current colors, warp and weft will be replaced. (You can undo this.)')) return;
+  replaceDesign(structuredClone(DEFAULT_STATE));
+});
+
+// ---------- share by link ----------
+// The design goes in the URL hash (never sent to a server), compressed when
+// the browser can: #design=z.<base64url deflate> or #design=j.<base64url JSON>.
+
+function toBase64Url(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(text) {
+  const s = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+async function pipe(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+
+async function encodeDesign(design) {
+  const bytes = new TextEncoder().encode(JSON.stringify(design));
+  if (typeof CompressionStream === 'function') {
+    return 'z.' + toBase64Url(await pipe(bytes, new CompressionStream('deflate-raw')));
+  }
+  return 'j.' + toBase64Url(bytes);
+}
+
+async function decodeDesign(code) {
+  const [kind, data] = [code.slice(0, 2), code.slice(2)];
+  let bytes = fromBase64Url(data);
+  if (kind === 'z.') bytes = await pipe(bytes, new DecompressionStream('deflate-raw'));
+  else if (kind !== 'j.') throw new Error('Unknown link format.');
+  return normalize(JSON.parse(new TextDecoder().decode(bytes)));
+}
+
+async function shareUrl() {
+  const url = new URL(location.href);
+  url.hash = 'design=' + await encodeDesign(state);
+  return url.href;
+}
+
+// Safari only lets a page write to the clipboard right after a click, and
+// building the link is async. A ClipboardItem can take a promise of its
+// contents, so the write starts during the click and the link fills in after.
+async function copyText(textPromise) {
+  if (window.ClipboardItem && navigator.clipboard?.write) {
+    try {
+      const blob = textPromise.then((text) => new Blob([text], { type: 'text/plain' }));
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      return;
+    } catch (e) { /* fall through to writeText */ }
+  }
+  await navigator.clipboard.writeText(await textPromise);
+}
+
+let shareLabelTimer = null;
+
+$('#share-link').addEventListener('click', async () => {
+  const button = $('#share-link');
+  const link = shareUrl();
+  try {
+    await copyText(link);
+  } catch (e) {
+    prompt('Copy this link to share your design:', await link);
+    return;
+  }
+  button.textContent = 'Link copied!';
+  $('#share-status').textContent = 'Share link copied to the clipboard.';
+  clearTimeout(shareLabelTimer);
+  shareLabelTimer = setTimeout(() => {
+    button.textContent = 'Copy Share Link';
+    $('#share-status').textContent = '';
+  }, 2000);
+});
+
+// Open a shared design from the hash. The hash is cleared first so reloading
+// doesn't load it again over later edits. Undo history only lasts while the
+// tab is open, so if the shared design would replace a design of the user's
+// own (not the default), ask first.
+async function loadFromHash() {
+  const match = location.hash.match(/^#design=(.+)$/);
+  if (!match) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  let shared;
+  try {
+    shared = await decodeDesign(match[1]);
+  } catch (err) {
+    alert(`Couldn't open that shared design. The link may be incomplete. ${err.message ?? ''}`);
+    return;
+  }
+  const mine = snapshot();
+  const isOwnDesign = mine !== snapshot(shared) && mine !== snapshot(DEFAULT_STATE);
+  if (isOwnDesign && !confirm(
+    'Open the shared design? It will replace the design you have open now.\n\n'
+    + 'You can undo this until you close the tab. To keep your design for later, '
+    + 'choose Cancel, use Save JSON, then open the link again.')) return;
+  replaceDesign(shared);
+}
+window.addEventListener('hashchange', loadFromHash);
+
+// ---------- undo / redo controls ----------
+
+$('#undo').addEventListener('click', undo);
+$('#redo').addEventListener('click', redo);
+
+// Fields you type into keep the browser's own undo, so ⌘Z fixes a typo there
+// rather than undoing a whole design step. The Undo button still works.
+function isTextEntry(el) {
+  if (el?.isContentEditable || el?.tagName === 'TEXTAREA') return true;
+  return el?.tagName === 'INPUT' && ['text', 'number', 'search'].includes(el.type);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || isTextEntry(e.target)) return;
+  // Go by the letter typed, so it works on any Latin layout (Z is elsewhere on
+  // AZERTY or QWERTZ); on other scripts, fall back to the key's position.
+  let key = e.key.toLowerCase();
+  if (!/^[a-z]$/.test(key)) key = { KeyZ: 'z', KeyY: 'y' }[e.code] ?? key;
+  const isUndo = key === 'z' && !e.shiftKey;
+  const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+  if (!isUndo && !isRedo) return;
+  e.preventDefault();
+  if (isUndo) undo(); else redo();
 });
 
 // ---------- boot ----------
@@ -1205,5 +1416,8 @@ function renderAll() {
 }
 
 renderAll();
+edits.current = snapshot();
+renderHistoryButtons();
+loadFromHash();
 // Canvas text can't use DM Sans until it has loaded; redraw once it has.
 document.fonts?.ready.then(() => renderCloth());

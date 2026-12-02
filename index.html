@@ -101,6 +101,8 @@
       <section class="panel save-panel">
         <h2 class="panel-title">Save</h2>
         <button type="button" id="download-image" class="btn">Download Image</button>
+        <button type="button" id="share-link" class="btn btn-secondary">Copy Share Link</button>
+        <p id="share-status" class="visually-hidden" role="status"></p>
         <div class="btn-pair">
           <button type="button" id="save-json" class="btn btn-secondary">Save JSON</button>
           <button type="button" id="load-json" class="btn btn-secondary">Load JSON</button>
@@ -118,6 +120,10 @@
     </aside>
 
     <main class="canvas-area">
+      <div class="pill history-pill" role="group" aria-label="Edit history">
+        <button type="button" id="undo" class="pill-btn" aria-keyshortcuts="Control+Z Meta+Z" title="Undo (⌘Z / Ctrl+Z)" disabled>Undo</button>
+        <button type="button" id="redo" class="pill-btn" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title="Redo (⇧⌘Z / Ctrl+Y)" disabled>Redo</button>
+      </div>
       <div class="top-pills">
         <label class="pill switch-pill">
           <input type="checkbox" id="highlight-floats" role="switch">
