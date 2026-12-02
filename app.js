@@ -148,8 +148,8 @@ const MERGE_MS = 600;
 
 const edits = { past: [], future: [], current: null, base: null, timer: null };
 
-function snapshot() {
-  const design = { ...state };
+function snapshot(from = state) {
+  const design = { ...from };
   for (const k of VIEW_KEYS) delete design[k];
   return JSON.stringify(design);
 }
@@ -818,6 +818,13 @@ new ResizeObserver(() => {
   resizeTimer = setTimeout(renderCloth, 200);
 }).observe($('.canvas-scroll'));
 
+// When the top-right switches wrap onto a second row, push the cloth down so
+// they don't cover it (see .canvas-inner in style.css).
+new ResizeObserver(() => {
+  const pills = $('.top-pills');
+  $('.canvas-area').style.setProperty('--pills-bottom', `${pills.offsetTop + pills.offsetHeight}px`);
+}).observe($('.top-pills'));
+
 // Zoom so the whole width of the cloth fits in the preview.
 $('#zoom-fit').addEventListener('click', () => {
   const ends = expand(state.warp, state.warpRepeats).length;
@@ -1297,35 +1304,68 @@ async function decodeDesign(code) {
   return normalize(JSON.parse(new TextDecoder().decode(bytes)));
 }
 
-$('#share-link').addEventListener('click', async () => {
-  const button = $('#share-link');
+async function shareUrl() {
   const url = new URL(location.href);
   url.hash = 'design=' + await encodeDesign(state);
-  try {
-    await navigator.clipboard.writeText(url.href);
-    button.textContent = 'Link copied!';
-    $('#share-status').textContent = 'Share link copied to the clipboard.';
-    setTimeout(() => {
-      button.textContent = 'Copy Share Link';
-      $('#share-status').textContent = '';
-    }, 2000);
-  } catch (e) {
-    prompt('Copy this link to share your design:', url.href);
+  return url.href;
+}
+
+// Safari only lets a page write to the clipboard right after a click, and
+// building the link is async. A ClipboardItem can take a promise of its
+// contents, so the write starts during the click and the link fills in after.
+async function copyText(textPromise) {
+  if (window.ClipboardItem && navigator.clipboard?.write) {
+    try {
+      const blob = textPromise.then((text) => new Blob([text], { type: 'text/plain' }));
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      return;
+    } catch (e) { /* fall through to writeText */ }
   }
+  await navigator.clipboard.writeText(await textPromise);
+}
+
+let shareLabelTimer = null;
+
+$('#share-link').addEventListener('click', async () => {
+  const button = $('#share-link');
+  const link = shareUrl();
+  try {
+    await copyText(link);
+  } catch (e) {
+    prompt('Copy this link to share your design:', await link);
+    return;
+  }
+  button.textContent = 'Link copied!';
+  $('#share-status').textContent = 'Share link copied to the clipboard.';
+  clearTimeout(shareLabelTimer);
+  shareLabelTimer = setTimeout(() => {
+    button.textContent = 'Copy Share Link';
+    $('#share-status').textContent = '';
+  }, 2000);
 });
 
-// Open a shared design from the hash. It replaces the current design as one
-// undoable step, and the hash is cleared so reloading doesn't load it again
-// over later edits.
+// Open a shared design from the hash. The hash is cleared first so reloading
+// doesn't load it again over later edits. Undo history only lasts while the
+// tab is open, so if the shared design would replace a design of the user's
+// own (not the default), ask first.
 async function loadFromHash() {
   const match = location.hash.match(/^#design=(.+)$/);
   if (!match) return;
   history.replaceState(null, '', location.pathname + location.search);
+  let shared;
   try {
-    replaceDesign(await decodeDesign(match[1]));
+    shared = await decodeDesign(match[1]);
   } catch (err) {
     alert(`Couldn't open that shared design. The link may be incomplete. ${err.message ?? ''}`);
+    return;
   }
+  const mine = snapshot();
+  const isOwnDesign = mine !== snapshot(shared) && mine !== snapshot(DEFAULT_STATE);
+  if (isOwnDesign && !confirm(
+    'Open the shared design? It will replace the design you have open now.\n\n'
+    + 'You can undo this until you close the tab. To keep your design for later, '
+    + 'choose Cancel, use Save JSON, then open the link again.')) return;
+  replaceDesign(shared);
 }
 window.addEventListener('hashchange', loadFromHash);
 
@@ -1334,9 +1374,19 @@ window.addEventListener('hashchange', loadFromHash);
 $('#undo').addEventListener('click', undo);
 $('#redo').addEventListener('click', redo);
 
+// Fields you type into keep the browser's own undo, so ⌘Z fixes a typo there
+// rather than undoing a whole design step. The Undo button still works.
+function isTextEntry(el) {
+  if (el?.isContentEditable || el?.tagName === 'TEXTAREA') return true;
+  return el?.tagName === 'INPUT' && ['text', 'number', 'search'].includes(el.type);
+}
+
 document.addEventListener('keydown', (e) => {
-  if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-  const key = e.key.toLowerCase();
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || isTextEntry(e.target)) return;
+  // Go by the letter typed, so it works on any Latin layout (Z is elsewhere on
+  // AZERTY or QWERTZ); on other scripts, fall back to the key's position.
+  let key = e.key.toLowerCase();
+  if (!/^[a-z]$/.test(key)) key = { KeyZ: 'z', KeyY: 'y' }[e.code] ?? key;
   const isUndo = key === 'z' && !e.shiftKey;
   const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
   if (!isUndo && !isRedo) return;

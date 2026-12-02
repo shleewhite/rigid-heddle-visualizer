@@ -390,7 +390,9 @@ ul.shed-notes {
 
 .canvas-inner {
   margin: auto;   /* centers, but still scrolls when larger than the area */
-  padding: 80px 40px 96px;   /* room so the floating pills never cover the cloth */
+  /* Room so the floating pills never cover the cloth. --pills-bottom (set in
+     app.js) is where the top-right switches end, which is lower when they wrap. */
+  padding: max(80px, calc(var(--pills-bottom, 0px) + 16px)) 40px 96px;
 }
 
 /* Floating controls, styled like the original's "Flip cloth" pill. */
@@ -531,5 +533,5 @@ canvas { display: block; }
   }
   .app-title { font-size: 32px; }
   .canvas-area { height: 70vh; }
-  .canvas-inner { padding: 72px 16px 80px; }
+  .canvas-inner { padding: max(72px, calc(var(--pills-bottom, 0px) + 16px)) 16px 80px; }
 }
